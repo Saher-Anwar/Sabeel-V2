@@ -28,8 +28,9 @@ This repo implements the system designed in `docs/proposed/`. The old system liv
   A PreToolUse hook (`.claude/hooks/guard-bash.sh`) and deny rules in `.claude/settings.json` enforce this.
 - Environments (CR-3): local Docker, on-demand dev stacks `sabeel-dev-<name>-` in the dev account, one shared
   staging and prod. Staging and prod live in the legacy (production) account.
-- Terraform: `plan`, `apply` and `destroy` locally only for dev, in `infra/envs/dev/`. Staging and production are
-  planned and changed only by CI (GitHub Actions + OIDC), prod after human approval, never from a workstation.
+- Terraform: `plan`, `apply` and `destroy` locally only for dev, in `infra/envs/dev/`; also `plan` and `apply` (never
+  `destroy`) of the dev account's bootstrap, `infra/global/bootstrap` with `environment = "dev"` (CR-3 §2.3).
+  Staging and production are planned and changed only by CI (GitHub Actions + OIDC), prod after human approval, never from a workstation.
 - The production account is the one documented in `docs/current/` (`0062****3945`). Never touch it.
 
 ## Stripe
