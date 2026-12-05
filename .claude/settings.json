@@ -4,7 +4,6 @@
     },
     "permissions": {
         "deny": [
-            "Bash(terraform apply:*)",
             "Bash(terraform destroy:*)",
             "Bash(git push --force:*)",
             "Bash(git push -f:*)",

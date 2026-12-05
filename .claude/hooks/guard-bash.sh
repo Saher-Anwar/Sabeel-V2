@@ -3,8 +3,8 @@
 # patterns cannot express (they cannot see the working directory or match
 # flags anywhere in a command).
 #
-#   1. terraform apply/destroy only inside infra/envs/dev (CR-3)
-#      (via cwd or -chdir=).
+#   1. terraform apply/destroy inside infra/envs/dev (CR-3); apply (not destroy) also in
+#      infra/global/bootstrap, which the default profile limits to the dev account.
 #   2. No AWS profile other than "default" (--profile X, --profile=X, AWS_PROFILE=X).
 #   3. No force push (--force, -f, --force-with-lease, +refspec) and no push to main.
 #
@@ -16,6 +16,7 @@ cmd="$(jq -r '.tool_input.command // ""' <<<"$input")"
 cwd="$(jq -r '.cwd // ""' <<<"$input")"
 project="${CLAUDE_PROJECT_DIR:-$cwd}"
 dev_dir="$(realpath -m "$project/infra/envs/dev")"
+bootstrap_dir="$(realpath -m "$project/infra/global/bootstrap")"
 
 block() { echo "BLOCKED by .claude/hooks/guard-bash.sh: $*" >&2; exit 2; }
 
@@ -28,7 +29,16 @@ if grep -Eq '(^|[^[:alnum:]_-])terraform([[:space:]]+-[^[:space:]]+)*[[:space:]]
   chdir="$(grep -Eo -- '-chdir=[^[:space:]]+' <<<"$cmd" | tail -n1 | cut -d= -f2- || true)"
   [[ -n "$chdir" ]] && target="$(cd "$target" 2>/dev/null && realpath -m "$chdir")"
   target="$(realpath -m "$target")"
-  [[ "$target" == "$dev_dir" ]] || block "terraform apply/destroy is only allowed in infra/envs/dev (resolved dir: $target). Plan elsewhere; staging/prod go through CI."
+  # `apply -destroy` destroys too.
+  destroys=false
+  grep -Eq '(^|[^[:alnum:]_-])terraform([[:space:]]+-[^[:space:]]+)*[[:space:]]+destroy([[:space:]]|$)|[[:space:]]-destroy([[:space:]=]|$)' <<<"$cmd" && destroys=true
+  if [[ "$target" == "$dev_dir" ]]; then
+    :
+  elif [[ "$target" == "$bootstrap_dir" && "$destroys" == false ]]; then
+    :
+  else
+    block "terraform apply only in infra/envs/dev and infra/global/bootstrap, destroy only in infra/envs/dev (resolved dir: $target, destroy: $destroys). Staging/prod go through CI."
+  fi
 fi
 
 # --- 2. AWS profiles ---------------------------------------------------------
