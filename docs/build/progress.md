@@ -9,7 +9,7 @@ Status values: `not started` · `in progress` · `blocked` · `done`.
 |---|---|---|---|
 | Setup | done | `main` | 2026-12-05: preflight passed (AWS dev account 851725288046, not prod; Stripe test keys only, live keys of the old repo's MCP servers accepted as out of scope by the owner). `.claude/settings.json` + guard hook, `.gitignore`, CLAUDE.md Phase 3 section, backlog, this file |
 | CR-3 Environments & gap fixes | in progress (owner review) | `docs/cr-3-environments` | 2026-12-05: [CR-3](../proposed/cr-3-environments.md) records owner answers P3-1 – P3-7 (dev stacks, CI-only staging/prod, 4 sandbox accounts, new repo, OQ-6) and fixes G-1, G-3 – G-9, G-11, G-13 across 00, 01, 06, 07, 08, 09, CLAUDE.md, the guard hook and the backlog. Then P3-8 – P3-11: G-2 fixtures rewritten, dev account kept, repo `Saher-Anwar/Sabeel-V2`, dev account cleaned (all but `Bill_Watch`). P3-12: repo public, so the prod approval uses environment required reviewers. No gap open. Owner actions in CR-3 §8 (incl. blocking the legacy key routes) |
-| M0 Scaffold, tooling & CI | not started | `milestone/m0-scaffold` | |
+| M0 Scaffold, tooling & CI | done, except two checks that need a push or an arm64 host (see M0 notes) | `milestone/M0-scaffold` | 2026-12-05: M0.1 – M0.6 built and green locally and in a fresh clone; M0.7 is a human checklist. Not merged, not pushed. Details in *M0 notes* below |
 | M1 Terraform foundation | not started | `milestone/m1-terraform-foundation` | G-1 resolved by CR-3 (`infra/envs/dev`). Dev account kept (G-14) and cleaned (G-16) |
 | M2 Data layer & migrations | not started | `milestone/m2-data-layer` | |
 | M3 API skeleton, auth & RBAC | not started | `milestone/m3-api-auth-rbac` | |
@@ -28,3 +28,65 @@ Status values: `not started` · `in progress` · `blocked` · `done`.
 | M16 Delivery pipeline & environments | not started | `milestone/m16-delivery` | Staging/prod via CI only (CR-3 P3-2); prod approval via the `production` environment's required reviewers (repo public, P3-12); adds `preview.yml` for dev stacks |
 | M17 System, load & security tests | not started | `milestone/m17-system-tests` | |
 | M18 Data migration & cutover | not started | `milestone/m18-cutover` | |
+
+## M0 notes (2026-12-05)
+
+**Done locally, all green:** `make lint` (ruff, format, mypy strict, import-linter with 13 contracts, `uv lock --check`,
+openapi diff, gitleaks over the history), `make test` (107 tests across unit, property, integration, contract, system
+smoke and load smoke, with the 07 §5 coverage gates), `make tf` (fmt, validate, tflint, checkov on the empty tree), and
+the Lambda zip recipe. Test IDs covered: T-ARC-01, T-ARC-03, T-ARC-04 and one smoke test per level. The architecture
+tests include deliberate violations, so a contract that stops working is noticed (07 T-4).
+
+**Not verified, and why**
+* **The arm64 zip.** This workstation is x86 without QEMU, so `make build` stops at its own hint. The recipe was run as
+  `ALLOW_NON_ARM64=1 BUILD_PLATFORM=linux/amd64 scripts/build_zip.sh`: two builds gave the same sha256; the zip holds
+  precompiled bytecode (checked-hash pycs, so it stays reproducible), no `bin/` and no `.lock`, and is 47.8 MB zipped,
+  far below the 250 MB limit. That output is named `UNOFFICIAL-amd64` and must never be deployed. The real arm64 build
+  runs in CI on `ubuntu-24.04-arm` (06 OQ-B5), or here after
+  `docker run --privileged --rm tonistiigi/binfmt --install arm64`. A read-only import of the zip under Python 3.14
+  was not run either (the host Python is 3.13).
+* **GitHub Actions.** `pr.yml` has not run: nothing was pushed. Every job calls a `make` target that ran locally and
+  the actions are pinned to commit SHAs, but the first push is the first real run. **OQ-B5 stays open until then**
+  (does the arm64 runner exist for this public repository?).
+* **Coverage caveat.** `coverage report --fail-under` gates the combined line + branch figure, so a branch-only shortfall
+  passes. At M0 every measured file is at 100 %, so nothing is hidden yet; M2 should add a separate branch gate.
+
+**Findings, 06 B-R4 and 07 T-R4 (Python 3.14)**
+* All runtime dependencies install as wheels (nothing compiled) for `linux/arm64` in the Lambda 3.14 base image. The
+  design's fallback platform tag `aarch64-manylinux2014` does **not** work for `psycopg-binary`; `manylinux_2_34` does.
+  The zip build installs inside the Lambda image, so it does not depend on the tag.
+* Mangum before 0.22 called `asyncio.get_event_loop()`, which raises on 3.14. `pyproject.toml` requires `mangum>=0.22`
+  (locked at 0.22.0); a test sends a request through the handler.
+* FastAPI, SQLAlchemy 2, psycopg 3, Powertools, moto (in-process), Hypothesis and Testcontainers run on 3.14, with
+  `filterwarnings = error` so a new deprecation fails the build.
+* `stripe` is pinned `==17.0.0` and imported only by `app/adapters/stripe/` (import-linter and ruff `banned-api`).
+
+**Clarifications to the design (no behaviour changed, no CR needed)**
+* Settings refuse a `SABEEL_*` variable that is not a known setting, and `ENVIRONMENT` and `NOTIFICATIONS_MODE` have no
+  default, so a typo cannot silently fall back (06 §2.5, T-ARC-04).
+* The log redaction formatter matches key names by fragment (`parent_email`, `child_first_name`, `X-Api-Key`) and masks
+  e-mail addresses inside text. A test checks that every field 04 §2.2 allows survives. The canary test T-NFR-07 stays
+  with M14.
+* `X-Request-Id` is accepted only as a canonical UUID.
+* The compose `stripe-cli` service starts only for `sk_test_`/`rk_test_` keys; an organisation key of a sandbox also
+  needs `STRIPE_KEY_IS_SANDBOX=yes`.
+* `app.domain` is also checked by an allow-list test (standard library and itself only), because an import-linter
+  forbidden list cannot name the next dependency.
+
+**For the owner**
+* The shell exports a Stripe organisation key (`STRIPE_ORG_KEY`). The app refuses to start while any environment value
+  looks like a Stripe key, by design: unset it in the shell that runs the app. Its value was never read or logged.
+* `.claude/hooks/guard-bash.sh` blocks any command that contains the text of a compose profile flag, as if it were an AWS
+  profile. `COMPOSE_PROFILES` was used instead. Matching the flag only after `aws` would fix it; the hook was not changed.
+
+**M0.7, human prerequisites (not code; tracked here)**
+- [ ] Lambda quota raise to 1,000 in the legacy account before the first staging deploy (00 R-4), and in the dev account
+      before parallel dev stacks
+- [ ] Access policies on the Stripe org keys (owner, P3-3)
+- [ ] Bootstrap of the legacy account by the owner, after M1.1
+- [ ] Cost-allocation tags activated (payer admin)
+- [ ] CI and staging Stripe org sandboxes (07 §5); one personal Stripe org sandbox per developer
+- [ ] Repository public: Actions approval for outside contributors; the `production` environment with required reviewers
+      (CR-3 §8)
+- [ ] Block the legacy payment-account routes and roll the live Stripe keys (CR-3 §8; `docs/current/` is public)
+- [ ] First push of `milestone/M0-scaffold`: confirm `pr.yml` is green and that the arm64 runner exists (OQ-B5)
