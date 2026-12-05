@@ -10,7 +10,7 @@ Status values: `not started` · `in progress` · `blocked` · `done`.
 | Setup | done | `main` | 2026-12-05: preflight passed (AWS dev account 851725288046, not prod; Stripe test keys only, live keys of the old repo's MCP servers accepted as out of scope by the owner). `.claude/settings.json` + guard hook, `.gitignore`, CLAUDE.md Phase 3 section, backlog, this file |
 | CR-3 Environments & gap fixes | in progress (owner review) | `docs/cr-3-environments` | 2026-12-05: [CR-3](../proposed/cr-3-environments.md) records owner answers P3-1 – P3-7 (dev stacks, CI-only staging/prod, 4 sandbox accounts, new repo, OQ-6) and fixes G-1, G-3 – G-9, G-11, G-13 across 00, 01, 06, 07, 08, 09, CLAUDE.md, the guard hook and the backlog. Then P3-8 – P3-11: G-2 fixtures rewritten, dev account kept, repo `Saher-Anwar/Sabeel-V2`, dev account cleaned (all but `Bill_Watch`). P3-12: repo public, so the prod approval uses environment required reviewers. No gap open. Owner actions in CR-3 §8 (incl. blocking the legacy key routes) |
 | M0 Scaffold, tooling & CI | done, except two checks that need a push or an arm64 host (see M0 notes) | `milestone/M0-scaffold` | 2026-12-05: M0.1 – M0.6 built and green locally and in a fresh clone; M0.7 is a human checklist. Not merged, not pushed. Details in *M0 notes* below |
-| M1 Terraform foundation | in progress | `milestone/M1-terraform-foundation` | 2026-12-05: M1.1 – M1.7 built and tested, code review done; dev bootstrap and the first dev stack applied and in line with the code. Open: dev stack destroy and re-apply (owner approval), staging/prod plans (need the legacy bootstrap), G-17, G-18. Not merged, not pushed. Details in *M1 notes* |
+| M1 Terraform foundation | in progress | `milestone/M1-terraform-foundation` | 2026-12-05: M1.1 – M1.7 built and tested, code review done; dev bootstrap applied, the first dev stack applied, destroyed and re-applied (M1.7). Staging and prod use the dev account for now (CR-4). Open: first CI run (needs a push), G-17, G-18, G-19. Not merged, not pushed. Details in *M1 notes* |
 | M2 Data layer & migrations | not started | `milestone/m2-data-layer` | |
 | M3 API skeleton, auth & RBAC | not started | `milestone/m3-api-auth-rbac` | |
 | M4 Async backbone | not started | `milestone/m4-async-backbone` | |
@@ -32,19 +32,23 @@ Status values: `not started` · `in progress` · `blocked` · `done`.
 ## M1 notes (2026-12-05)
 
 **Built:** modules `kms_key`, `bucket`, `secrets`, `network`, `observability` (topics, budget), `audit`; roots
-`global/bootstrap`, `envs/dev`, `envs/staging`, `envs/prod`. `make tf` green: 74 `terraform test` runs (T-TF-01,
-T-TF-02, T-NFR-11), tflint clean, checkov 391 passed / 0 failed / 63 skipped (each skip inline with its reason).
+`global/bootstrap`, `envs/dev`, `envs/staging`, `envs/prod`. `make tf` green: 76 `terraform test` runs (T-TF-01,
+T-TF-02, T-NFR-11), tflint clean, checkov 405 passed / 0 failed / 65 skipped (each skip inline with its reason).
 T-TF-07 (`make tf-boundaries`, IAM simulation + static ARN check) and T-NFR-10 (`scripts/tf_region_check.py`) pass.
 
 **Applied in the dev account (851725288046)**
-* Bootstrap (42 resources; the account trail `sabeel-account-trail` added after review): state bucket `sabeel-tfstate-851725288046` (state migrated to `bootstrap/`), GitHub OIDC
+* Bootstrap (52 resources; the account trail `sabeel-account-trail` added after review, the staging and prod roles by CR-4): state bucket `sabeel-tfstate-851725288046` (state migrated to `bootstrap/`), GitHub OIDC
   provider, `sabeel-ci-dev` (boundary `sabeel-boundary-dev`, trust `environment:dev`), `sabeel-ci-plan`, account ACL
   block, EBS default encryption, Access Analyzer, $40 account budget. Verified in AWS; plan shows no changes.
 * Dev stack `sabeel-dev-saher-` (47 resources), state `envs/dev/saher/terraform.tfstate`. Verified in AWS (VPC and
   subnets per 01 §3, routes, REJECT flow logs, CMK with rotation, encrypted topics, 4 empty secrets);
-  the NAT instance reports `sabeel-nat: ready`; plan shows no changes. Expires 2026-12-06T01:24:26Z (tag only until
-  `preview.yml`, M16).
-* GitHub repository secrets `AWS_DEV_PLAN_ROLE_ARN` and `TF_DEV_STATE_BUCKET`.
+  the NAT instance reports `sabeel-nat: ready`; plan shows no changes. M1.7: destroyed (47 resources, nothing left
+  behind but the CMK pending deletion) and re-applied from nothing; the new NAT is ready too. Expires
+  2026-12-06T07:38:04Z (tag only until `preview.yml`, M16).
+* GitHub repository secrets `AWS_DEV_PLAN_ROLE_ARN`, `TF_DEV_STATE_BUCKET` and, for the staging and prod plans in the
+  dev account (CR-4), `AWS_LEGACY_PLAN_ROLE_ARN`, `TF_LEGACY_STATE_BUCKET`.
+* CR-4 (owner, P4-1): `sabeel-ci-apply-staging` and `sabeel-ci-apply-prod` in the dev account; T-TF-07 simulates dev,
+  staging and prod against each other there (PASS, legacy PASS too).
 * CI (`pr.yml`): `make tf-plan` per env with the `ci-plan` role, T-NFR-10 on each plan, one PR comment with
   addresses and actions only (public repo, account id masked). Checked locally with the same script; the `ci-plan`
   role's calls simulated (T-TF-07 now covers `ci-plan`). Not run on GitHub yet: nothing is pushed.
@@ -61,12 +65,10 @@ provider pinned to its account; one trail per account instead of per dev stack; 
 PR comment and summary edge cases; `plan.bin` ignored. Not fixed, needs a CR: G-18.
 
 **Open**
-* M1.7 destroy and re-apply of a dev stack (needs owner approval). The `saher` stack's own trail (11 resources) was
-  removed by an apply on 2026-12-05; only `sabeel-account-trail` remains.
 * G-18 (backlog): CI deploy roles cannot adopt the VPC's default security group; a CR before the first CI apply.
 * G-17 (backlog): the boundary's 6,144-character limit holds only M1's services; a CR is needed before M3.
-* The staging and prod plans need the legacy bootstrap (owner) and the secrets `AWS_LEGACY_PLAN_ROLE_ARN`,
-  `TF_LEGACY_STATE_BUCKET`.
+* G-19 (backlog): staging and prod move to the legacy account before M18 (CR-4 §4).
+* The staging and prod plans have not run on GitHub: nothing is pushed.
 * NAT egress was checked from the instance only (iptables set up); the first end-to-end check is a Lambda in M3.
 
 ## M0 notes (2026-12-05)
