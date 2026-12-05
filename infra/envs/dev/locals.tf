@@ -2,7 +2,6 @@ locals {
   account_id    = data.aws_caller_identity.current.account_id
   name_prefix   = "sabeel-dev-${var.name}-"
   secret_prefix = "sabeel/dev/${var.name}/"
-  trail_arn     = "arn:aws:cloudtrail:us-east-1:${local.account_id}:trail/${local.name_prefix}trail"
 
   # Every role a deploy role creates carries the environment boundary (01 §8.1); local applies set it too,
   # so the stack stays manageable by ci-dev.

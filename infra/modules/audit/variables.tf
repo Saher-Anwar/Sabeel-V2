@@ -30,8 +30,8 @@ variable "name_prefix" {
   type        = string
 
   validation {
-    condition     = can(regex("^sabeel-(dev|staging|prod|tftest)-([a-z]{2,12}-)?$", var.name_prefix))
-    error_message = "name_prefix must be sabeel-<env>- or sabeel-dev-<name>-."
+    condition     = can(regex("^sabeel-(dev|staging|prod|tftest|account)-([a-z]{2,12}-)?$", var.name_prefix))
+    error_message = "name_prefix must be sabeel-<env>-, sabeel-dev-<name>- or sabeel-account-."
   }
 }
 

@@ -6,26 +6,11 @@ module "data_key" {
   source = "../../modules/kms_key"
 
   alias_name              = "${local.name_prefix}data"
-  description             = "Data CMK of dev stack ${var.name}: audit bucket, trail and SNS topics (01 A-10)"
+  description             = "Data CMK of dev stack ${var.name}: SNS topics (01 A-10)"
   protect                 = false
   deletion_window_in_days = 7
 
   service_grants = [
-    {
-      sid     = "CloudTrailEncryptLogs"
-      service = "cloudtrail.amazonaws.com"
-      actions = ["kms:GenerateDataKey*"]
-      conditions = [
-        { test = "StringEquals", variable = "aws:SourceArn", values = [local.trail_arn] },
-        { test = "StringLike", variable = "kms:EncryptionContext:aws:cloudtrail:arn", values = ["arn:aws:cloudtrail:*:${local.account_id}:trail/*"] },
-      ]
-    },
-    {
-      sid        = "CloudTrailDescribeKey"
-      service    = "cloudtrail.amazonaws.com"
-      actions    = ["kms:DescribeKey"]
-      conditions = [{ test = "StringEquals", variable = "aws:SourceArn", values = [local.trail_arn] }]
-    },
     {
       sid     = "CloudWatchAlarmsToEncryptedTopics"
       service = "cloudwatch.amazonaws.com"
@@ -68,14 +53,4 @@ module "observability" {
   tags = { Component = "ops", DataClass = "internal" }
 }
 
-module "audit" {
-  source = "../../modules/audit"
-
-  name_prefix              = local.name_prefix
-  kms_key_arn              = module.data_key.key_arn
-  protect                  = false
-  log_retention_days       = 3
-  permissions_boundary_arn = local.boundary_arn
-
-  tags = { Component = "audit" }
-}
+# No trail here: the dev account has one, in its bootstrap (01 A-12; 5 trails per Region at most).

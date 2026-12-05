@@ -443,3 +443,45 @@ resource "aws_budgets_budget" "dev_account" {
     }
   }
 }
+
+# The dev account's one trail (01 A-12), outside the sabeel-dev- names that ci-dev may change. The
+# legacy account's trail belongs to the prod root.
+module "account_trail_key" {
+  source = "../../modules/kms_key"
+  count  = var.environment == "dev" ? 1 : 0
+
+  alias_name  = "sabeel-account-audit"
+  description = "CMK of the dev account's CloudTrail trail (01 A-12)"
+  protect     = true
+
+  service_grants = [
+    {
+      sid     = "CloudTrailEncryptLogs"
+      service = "cloudtrail.amazonaws.com"
+      actions = ["kms:GenerateDataKey*"]
+      conditions = [
+        { test = "StringEquals", variable = "aws:SourceArn", values = [local.account_trail_arn] },
+        { test = "StringLike", variable = "kms:EncryptionContext:aws:cloudtrail:arn", values = ["arn:aws:cloudtrail:*:${local.account_id}:trail/*"] },
+      ]
+    },
+    {
+      sid        = "CloudTrailDescribeKey"
+      service    = "cloudtrail.amazonaws.com"
+      actions    = ["kms:DescribeKey"]
+      conditions = [{ test = "StringEquals", variable = "aws:SourceArn", values = [local.account_trail_arn] }]
+    },
+  ]
+
+  tags = { Component = "audit" }
+}
+
+module "account_trail" {
+  source = "../../modules/audit"
+  count  = var.environment == "dev" ? 1 : 0
+
+  name_prefix = "sabeel-account-"
+  kms_key_arn = module.account_trail_key[0].key_arn
+  protect     = true
+
+  tags = { Component = "audit" }
+}

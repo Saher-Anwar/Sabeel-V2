@@ -4,6 +4,7 @@ locals {
 
   state_bucket_name = "sabeel-tfstate-${local.account_id}"
   state_bucket_arn  = "arn:aws:s3:::${local.state_bucket_name}"
+  account_trail_arn = "arn:aws:cloudtrail:${local.region}:${local.account_id}:trail/sabeel-account-trail"
 
   oidc_host = "token.actions.githubusercontent.com"
 

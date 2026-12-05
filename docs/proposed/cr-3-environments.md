@@ -67,7 +67,7 @@ Workstations run `plan` and `apply` only for dev. Prod data never leaves the leg
 | Account | Who | What |
 |---|---|---|
 | Legacy (prod) account | **The owner**, as an admin, once | `infra/global/bootstrap` (01 §10): state bucket, GitHub OIDC provider, `ci-plan`, `ci-apply-staging` and `ci-apply-prod` roles with their boundaries, and the account settings |
-| Dev account | The account owner or Claude, from the `default` profile | The same module with `environment = "dev"`: a state bucket for the dev account, GitHub OIDC provider, `ci-dev` role and boundary |
+| Dev account | The account owner or Claude, from the `default` profile | The same module with `environment = "dev"`: a state bucket for the dev account, GitHub OIDC provider, `ci-dev` role and boundary, and the dev account's one CloudTrail trail `sabeel-account-trail` (01 A-12; dev stacks have none, 5 trails per Region at most) |
 
 ### 2.4 Lambda quotas (G-11)
 

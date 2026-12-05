@@ -3,7 +3,7 @@ variable "alias_name" {
   type        = string
 
   validation {
-    condition     = can(regex("^sabeel-(dev|staging|prod|tftest)-[a-z0-9-]+$", var.alias_name))
+    condition     = can(regex("^sabeel-(dev|staging|prod|tftest|account)-[a-z0-9-]+$", var.alias_name))
     error_message = "alias_name must start with sabeel-<env>- (dev, staging, prod or tftest) and use lowercase letters, digits and dashes."
   }
 }

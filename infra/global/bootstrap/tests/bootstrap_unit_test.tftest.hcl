@@ -18,6 +18,20 @@ mock_provider "aws" {
     }
   }
 
+  mock_resource "aws_cloudtrail" {
+    override_during = plan
+    defaults = {
+      arn = "arn:aws:cloudtrail:us-east-1:111122223333:trail/sabeel-account-trail"
+    }
+  }
+
+  mock_resource "aws_kms_key" {
+    override_during = plan
+    defaults = {
+      arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-2222-3333-4444-555555555555"
+    }
+  }
+
   mock_resource "aws_iam_openid_connect_provider" {
     defaults = {
       arn = "arn:aws:iam::111122223333:oidc-provider/token.actions.githubusercontent.com"
@@ -48,6 +62,11 @@ run "dev_account_has_ci_dev_and_ci_plan" {
   }
 
   assert {
+    condition     = length(module.account_trail) == 1 && module.account_trail[0].trail_arn == "arn:aws:cloudtrail:us-east-1:111122223333:trail/sabeel-account-trail"
+    error_message = "The dev account has one trail, in its bootstrap (01 A-12)."
+  }
+
+  assert {
     condition = alltrue([
       for s in data.aws_iam_policy_document.deploy_trust["dev"].statement : anytrue([
         for c in s.condition : c.variable == "token.actions.githubusercontent.com:sub" &&
@@ -75,6 +94,11 @@ run "legacy_account_has_staging_and_prod_roles" {
 
   variables {
     environment = "legacy"
+  }
+
+  assert {
+    condition     = length(module.account_trail) == 0 && length(aws_budgets_budget.dev_account) == 0
+    error_message = "The legacy account's trail belongs to the prod root, its budgets to the env roots."
   }
 
   assert {

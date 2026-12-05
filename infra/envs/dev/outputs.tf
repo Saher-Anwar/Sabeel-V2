@@ -23,11 +23,6 @@ output "topic_arns" {
   value       = module.observability.topic_arns
 }
 
-output "trail_arn" {
-  description = "ARN of the stack's CloudTrail trail."
-  value       = module.audit.trail_arn
-}
-
 output "vpc_id" {
   description = "ID of the stack's VPC."
   value       = module.network.vpc_id

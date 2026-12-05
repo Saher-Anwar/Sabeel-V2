@@ -24,13 +24,6 @@ mock_provider "aws" {
     }
   }
 
-  mock_resource "aws_cloudtrail" {
-    override_during = plan
-    defaults = {
-      arn = "arn:aws:cloudtrail:us-east-1:111122223333:trail/sabeel-trail"
-    }
-  }
-
   mock_resource "aws_budgets_budget" {
     override_during = plan
     defaults = {
@@ -60,11 +53,6 @@ run "dev_stack_names_and_secrets" {
       "turnstile-secret"                        = "sabeel/dev/alice/turnstile-secret"
     }
     error_message = "The ADR-14 secrets exist, empty, under sabeel/dev/<name>/."
-  }
-
-  assert {
-    condition     = output.trail_arn != null
-    error_message = "A dev stack has its own trail, so the audit module is exercised (CR-3)."
   }
 }
 
