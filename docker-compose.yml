@@ -1,0 +1,99 @@
+# Local development stack (06 §4). `docker compose up` starts postgres, api and worker.
+#   profile stripe-cli   the Stripe CLI listener (needs STRIPE_API_KEY, a SANDBOX key, in .env)
+#   profile aws          a moto server for S3, SES and Secrets Manager (ADR-03)
+# e.g. COMPOSE_PROFILES=stripe-cli,aws docker compose up
+# Nothing here is deployed or published. Tests do not need it: Testcontainers starts its own Postgres.
+name: sabeel
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: sabeel
+      POSTGRES_PASSWORD: sabeel # local only; password auth exists only in local and ci (06 §2.5)
+      POSTGRES_DB: sabeel
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      # PostgreSQL 18 images keep the data under a versioned directory below this path.
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sabeel -d sabeel"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/dev.Dockerfile
+    command:
+      [
+        "uvicorn", "--factory", "app.main:create_app",
+        "--host", "0.0.0.0", "--port", "8000",
+        "--reload", "--reload-dir", "app",
+      ]
+    environment:
+      SABEEL_ENVIRONMENT: local
+      SABEEL_NOTIFICATIONS_MODE: log
+      SABEEL_DB_AUTH: password
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    volumes:
+      - .:/workspace
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      # /v1/health arrives in M3; until then the OpenAPI document proves the app is up.
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/openapi.json')"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  worker:
+    build:
+      context: .
+      dockerfile: docker/dev.Dockerfile
+    command: ["python", "-m", "scripts.dev_worker"]
+    environment:
+      SABEEL_ENVIRONMENT: local
+      SABEEL_NOTIFICATIONS_MODE: log
+      SABEEL_DB_AUTH: password
+    volumes:
+      - .:/workspace
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  stripe-cli:
+    profiles: ["stripe-cli"]
+    image: stripe/stripe-cli:v1.56.0
+    environment:
+      STRIPE_API_KEY: ${STRIPE_API_KEY:-}
+    volumes:
+      - stripe-secret:/run/stripe
+    depends_on:
+      - api
+    entrypoint: ["/bin/sh", "-c"]
+    # Prints the signing secret into the shared volume, then forwards thin events to the api.
+    # Whether `stripe listen` forwards org-level thin events with an org sandbox key, and whether the
+    # event carries `context`, is open (06 OQ-B6): the real org-destination path is proved on staging.
+    command:
+      - |
+        case "$${STRIPE_API_KEY:-}" in
+          "") echo "stripe-cli: STRIPE_API_KEY is empty; put a SANDBOX key in .env (see .env.example)" >&2; exit 1 ;;
+          sk_live_*|rk_live_*) echo "stripe-cli: refusing a live key; sandbox keys only" >&2; exit 1 ;;
+        esac
+        stripe listen --api-key "$$STRIPE_API_KEY" --print-secret > /run/stripe/webhook_secret
+        exec stripe listen --api-key "$$STRIPE_API_KEY" --forward-thin-to http://api:8000/v1/stripe/events
+
+  moto:
+    profiles: ["aws"]
+    image: motoserver/moto:5.2.6
+    ports:
+      - "127.0.0.1:${MOTO_PORT:-5000}:5000"
+
+volumes:
+  pgdata:
+  stripe-secret:
