@@ -13,6 +13,7 @@
 tfplan
 tfplan.*
 plan.out
+plan.bin
 *.plan
 .terraform/
 crash.log

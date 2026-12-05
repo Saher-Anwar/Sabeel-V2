@@ -13,6 +13,9 @@ if [[ "$env" == dev ]]; then
   vars=(-var name=ci -var "expires_at=$(date -u -d '+8 hours' +%Y-%m-%dT%H:%M:%SZ)")
 fi
 
+# Without the applied alarm addresses a plan would show their subscriptions as destroyed.
+[[ "$env" != dev && -n "${ALARM_EMAILS:-}" ]] && export TF_VAR_alarm_emails="$ALARM_EMAILS"
+
 mkdir -p dist
 terraform -chdir="$dir" init -input=false -no-color -reconfigure \
   -backend-config="bucket=$TF_STATE_BUCKET" -backend-config="key=$key" >/dev/null

@@ -60,8 +60,8 @@ Dev account only: `TF_VAR_budget_alert_emails='["you@example.org"]'` adds e-mail
 ```bash
 cd infra/envs/dev
 terraform init -backend-config=backend.hcl -backend-config="key=envs/dev/<name>/terraform.tfstate"
-terraform plan -var name=<name> -var expires_at=<UTC time, 8 h from now> -out=plan.bin
-terraform apply plan.bin
+terraform plan -var name=<name> -var expires_at=<UTC time, 8 h from now> -out=tfplan
+terraform apply tfplan
 terraform destroy -var name=<name> -var expires_at=<same value>
 ```
 

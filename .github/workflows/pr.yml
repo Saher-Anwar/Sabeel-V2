@@ -78,6 +78,7 @@ jobs:
     env:
       ROLE_ARN: ${{ secrets[matrix.role] }}
       TF_STATE_BUCKET: ${{ secrets[matrix.bucket] }}
+      ALARM_EMAILS: ${{ secrets.ALARM_EMAILS }} # JSON list; needed once prod is applied with alarm addresses
     steps:
       # Fork PRs get no secrets; the legacy account has none until its owner bootstraps it.
       - name: Skip without this account's plan role
@@ -130,6 +131,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
+          PLAN_RESULT: ${{ needs.plan.result }}
         run: |
           marker='<!-- sabeel-terraform-plans -->'
           {
@@ -137,6 +139,7 @@ jobs:
             echo "## Terraform plans"
             for e in dev staging prod; do
               echo
+              if [ "$PLAN_RESULT" = skipped ]; then echo "### \`$e\`: not planned (an earlier stage failed)"; continue; fi
               cat "plans/plan-$e.md" 2>/dev/null || echo "### \`$e\`: plan failed, see the job log"
             done
           } > body.md

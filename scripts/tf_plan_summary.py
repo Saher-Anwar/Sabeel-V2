@@ -28,9 +28,9 @@ def summarize(plan: dict[str, Any], env: str) -> str:
     added = changed = destroyed = 0
     for rc in plan.get("resource_changes", []):
         actions = tuple(rc["change"]["actions"])
-        symbol = _SYMBOLS.get(actions)
-        if symbol is None:  # no-op, read
+        if actions in (("no-op",), ("read",)):
             continue
+        symbol = _SYMBOLS.get(actions, "!" + "/".join(actions))  # e.g. forget (a removed block)
         added += "create" in actions
         destroyed += "delete" in actions
         changed += actions == ("update",)

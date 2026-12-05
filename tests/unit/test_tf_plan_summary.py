@@ -30,6 +30,12 @@ def test_counts_match_terraform_plan() -> None:
     assert "data.aws_ami.nat" not in text
 
 
+def test_unknown_actions_are_listed() -> None:
+    text = summarize({"resource_changes": [_change("aws_s3_bucket.kept", "forget")]}, "prod")
+    assert text.startswith("### `prod`: 0 to add, 0 to change, 0 to destroy")
+    assert "!forget aws_s3_bucket.kept" in text
+
+
 def test_no_changes() -> None:
     assert summarize({"resource_changes": [_change("aws_vpc.main", "no-op")]}, "prod") == (
         "### `prod`: no changes\n"
