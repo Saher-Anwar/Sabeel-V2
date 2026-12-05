@@ -197,10 +197,17 @@ resource "aws_instance" "nat" {
   monitoring             = false
 
   # The EIP is associated after boot, so package installs retry until the instance has egress.
-  user_data = <<-EOT
+  # A t4g.nano has too little memory for dnf: add swap first, or dnf is OOM-killed.
+  user_data_replace_on_change = true
+  user_data                   = <<-EOT
     #!/bin/bash
     set -euo pipefail
-    until dnf install -y iptables-services; do sleep 10; done
+    if [ ! -f /swapfile ]; then
+      dd if=/dev/zero of=/swapfile bs=1M count=1024 && chmod 600 /swapfile && mkswap /swapfile
+      echo '/swapfile none swap defaults 0 0' >> /etc/fstab
+    fi
+    swapon -a
+    until dnf install -y --setopt=install_weak_deps=False iptables-services; do sleep 10; done
     echo 'net.ipv4.ip_forward = 1' > /etc/sysctl.d/90-nat.conf
     sysctl --system
     systemctl enable --now iptables
@@ -208,6 +215,7 @@ resource "aws_instance" "nat" {
     iptables -F FORWARD
     iptables -t nat -A POSTROUTING -o "$iface" -s ${var.vpc_cidr} -j MASQUERADE
     service iptables save
+    echo "sabeel-nat: ready" > /dev/console
   EOT
 
   metadata_options {

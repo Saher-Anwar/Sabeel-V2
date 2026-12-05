@@ -171,6 +171,11 @@ run "staging_nat_instance" {
   }
 
   assert {
+    condition     = aws_instance.nat[0].user_data_replace_on_change && strcontains(aws_instance.nat[0].user_data, "swapon")
+    error_message = "NAT setup must add swap before dnf (OOM on t4g.nano) and rerun when it changes."
+  }
+
+  assert {
     condition     = toset([for r in aws_vpc_security_group_ingress_rule.nat_https : r.cidr_ipv4]) == toset(["10.41.2.0/24", "10.41.3.0/24"])
     error_message = "The NAT accepts traffic only from the private subnets."
   }
