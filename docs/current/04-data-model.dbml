@@ -1,0 +1,603 @@
+// ============================================================
+// RDS PostgreSQL 16.4 — database "schooldb"
+// Source: docs/inputs/rds_schema.sql (alembic upgrade head 0001..0024 on a throwaway local DB)
+// Schema as defined by migrations; not verified against production by a direct read.
+// [OWNER-CONFIRMED] prod is at head 0024 and was migrated while empty (docs/current/08-answers.md Q-6, Q-8).
+// [OWNER-CONFIRMED] low thousands of rows in total (08 Q-7).
+// All FKs below are ON DELETE/ON UPDATE NO ACTION (no ON DELETE clause in dump).
+// ============================================================
+
+Table program {
+  program_id uuid [pk, not null]
+  type varchar [not null, note: 'model enum ProgramType: WEEKDAY|WEEKEND|HAFIZ_BOYS|HAFIZ_GIRLS (stored as varchar, no CHECK)']
+  weekend_days varchar [null, note: 'model enum WeekendDays: SATURDAY|SUNDAY']
+  price_in_cents integer [not null]
+  max_classes integer [not null]
+  start_year integer [not null]
+  end_year integer [not null]
+  book_fee_in_cents integer [not null, default: 0]
+  stripe_price_id varchar [null, note: 'Stripe price id (stripe-schools account) — CROSS-STORE']
+}
+
+Table academic_term {
+  term_id uuid [pk, not null]
+  name varchar [not null]
+  start_date date [not null]
+  end_date date [not null]
+  program_id uuid [not null]
+  term_type varchar [not null, note: 'model enum TermType: FALL|WINTER']
+}
+
+Table schedule {
+  schedule_id uuid [pk, not null]
+  start_time time [not null]
+  end_time time [not null]
+  days_of_week varchar [not null, note: 'free-text list of days']
+}
+
+Table teacher {
+  teacher_id uuid [pk, not null]
+  joined_at timestamp [not null, note: 'timestamp WITHOUT time zone']
+  email varchar [not null, unique, note: 'logical FK to DynamoDB <env>-users.email — CROSS-STORE']
+  is_active boolean [not null, default: true]
+}
+
+Table parent {
+  parent_id uuid [pk, not null]
+  spouse_parent_id uuid [null]
+  email varchar [not null, unique, note: 'logical FK to DynamoDB <env>-users.email — CROSS-STORE']
+  spouse_email varchar [null]
+  spouse_name varchar [null]
+  spouse_phone_number varchar [null]
+}
+
+Table student {
+  student_id uuid [pk, not null]
+  first_name varchar [not null]
+  last_name varchar [not null]
+  date_of_birth date [null]
+  gender boolean [null]
+  medical_notes varchar [null]
+  profile_pic_url varchar [null]
+  preferred_lang varchar [null]
+  special_care_options varchar [null]
+  memorized_3_juz boolean [not null, default: false]
+}
+
+Table student_parent {
+  student_id uuid [not null]
+  parent_id uuid [not null]
+  relationship_type varchar [not null]
+  indexes {
+    (student_id, parent_id) [pk]
+  }
+}
+
+Table classroom {
+  classroom_id uuid [pk, not null]
+  name varchar [not null]
+  capacity integer [not null]
+  teacher_id uuid [null]
+  substitute_teacher_id uuid [null]
+  schedule_id uuid [not null]
+  min_age integer [null]
+  max_age integer [null]
+  program_id uuid [not null]
+}
+
+Table enrollment {
+  enrollment_id uuid [pk, not null]
+  student_id uuid [not null]
+  classroom_id uuid [not null]
+  enrollment_status varchar [not null, note: 'model enum EnrollmentStatus: PENDING_CONFIRMATION|ACTIVE|DROPPED|COMPLETED']
+  enrolled_at date [not null]
+  program_id uuid [not null, note: 'denormalised copy of classroom.program_id (0016)']
+  indexes {
+    (student_id, program_id) [unique, name: 'enrollment_student_program_active_uq', note: 'PARTIAL: WHERE enrollment_status <> \'DROPPED\'']
+  }
+}
+
+Table conducted_classes {
+  conducted_class_id uuid [pk, not null]
+  classroom_id uuid [not null]
+  substitute_teacher_id uuid [null]
+  class_date timestamp [not null, note: 'timestamp WITHOUT time zone']
+  lesson_summary varchar [null]
+  homework_s3_url varchar [null, note: 'S3 URL — CROSS-STORE']
+}
+
+Table attendance {
+  conducted_class_id uuid [not null]
+  student_id uuid [not null]
+  status varchar [not null, note: 'model enum AttendanceStatus: PRESENT|ABSENT|EXCUSED|LATE']
+  notes varchar [null]
+  indexes {
+    (conducted_class_id, student_id) [pk]
+  }
+}
+
+Table financial_aid_application {
+  financial_aid_application_id uuid [pk, not null]
+  s3_folder_url varchar [null, note: 'S3 URL — CROSS-STORE']
+  discount_percent_granted integer [null]
+  status varchar [not null, default: 'SUBMITTED', note: 'model enum: SUBMITTED|APPROVED|REJECTED']
+  parent_id uuid [not null]
+}
+
+Table student_application {
+  application_id uuid [pk, not null]
+  parent_id uuid [not null]
+  student_id uuid [not null]
+  application_type varchar [not null, note: 'model enum ApplicationType: NEW|TRANSITION|RENEWAL']
+  status varchar [not null, note: 'model enum ApplicationStatus: CREATED|SUBMITTED|APPROVED|REJECTED|WITHDRAWN|CANCELLED']
+  assessment_taker_teacher_id uuid [null]
+  passed_assessment boolean [null]
+  payment_method_validated boolean [not null, default: false]
+  consented boolean [not null, default: false]
+  discount_percent_applied integer [null]
+  notes varchar [null]
+  created_at timestamp [not null, note: 'timestamp WITHOUT time zone']
+  submitted_at timestamp [null, note: 'timestamp WITHOUT time zone; renamed from updated_at in 0017']
+  program_id uuid [not null]
+  financial_aid_application_id uuid [null]
+  stripe_payment_method_id varchar [null, note: 'Stripe pm_ id (stripe-schools) — CROSS-STORE']
+  book_fee_exempt boolean [not null, default: false]
+  teacher_assessment_complete boolean [not null, default: false]
+  teacher_assessment_notes varchar [null]
+  photo_consented boolean [not null, default: false]
+  book_fee_exempt_manually_set boolean [not null, default: false]
+}
+
+Table waitlist_entry {
+  waitlist_entry_id uuid [pk, not null]
+  application_id uuid [not null]
+  student_id uuid [not null]
+  program_id uuid [not null]
+  status varchar [not null, default: 'WAITING', note: 'model enum WaitlistStatus: WAITING|PLACED|CANCELLED']
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+  indexes {
+    (program_id, status) [name: 'ix_waitlist_entry_program_id_status']
+  }
+}
+
+Table book_fee {
+  book_fee_id uuid [pk, not null]
+  student_id uuid [not null]
+  program_id uuid [not null]
+  amount_in_cents integer [not null]
+  status varchar [not null, default: 'PENDING', note: 'model enum BookFeeStatus: PENDING|EXEMPT|PAID']
+  stripe_checkout_session_id varchar [null, note: 'Stripe cs_ id — CROSS-STORE']
+  stripe_payment_intent_id varchar [null, note: 'Stripe pi_ id — CROSS-STORE']
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+  last_payment_failure_reason varchar [null]
+  indexes {
+    (student_id, program_id) [unique, name: 'uq_book_fee_student_program']
+  }
+}
+
+Table subscription {
+  stripe_sub_id varchar [pk, not null, note: 'Stripe sub_ id used as PK — CROSS-STORE']
+  parent_id uuid [not null]
+  enrollment_id uuid [not null]
+  status varchar [not null, note: 'free string (no enum in model)']
+  last_payment_date date [null]
+  next_payment_date date [null]
+  billing_cycle varchar [not null, note: 'free string']
+  discount_applied_percent integer [null]
+}
+
+Table pending_subscription {
+  pending_subscription_id uuid [pk, not null]
+  application_id uuid [not null]
+  enrollment_id uuid [not null]
+  parent_id uuid [not null]
+  program_id uuid [not null]
+  stripe_payment_method_id varchar [not null, note: 'Stripe pm_ id — CROSS-STORE']
+  created_at timestamptz [not null]
+}
+
+Table cancellation_request {
+  cancellation_request_id uuid [pk, not null]
+  enrollment_id uuid [not null]
+  parent_id uuid [not null]
+  status varchar [not null, default: 'PENDING', note: 'model enum: PENDING|APPROVED|DENIED']
+  reason varchar [null]
+  requested_at timestamptz [not null]
+  processed_at timestamptz [null]
+  processed_by varchar [null, note: 'free string (admin identity)']
+}
+
+Table school_system_settings {
+  setting_key varchar [pk, not null]
+  setting_value varchar [not null]
+  description varchar [null]
+}
+
+Table alembic_version {
+  version_num varchar(32) [pk, not null]
+  Note: 'Alembic bookkeeping; head = 0024_book_fee_exempt_manual. Prod stamped at head [OWNER-CONFIRMED, 08 Q-6]'
+}
+
+// ---------- Enforced foreign keys (from rds_schema.sql) ----------
+Ref: academic_term.program_id > program.program_id
+Ref: attendance.conducted_class_id > conducted_classes.conducted_class_id
+Ref: attendance.student_id > student.student_id
+Ref: book_fee.program_id > program.program_id
+Ref: book_fee.student_id > student.student_id
+Ref: cancellation_request.enrollment_id > enrollment.enrollment_id
+Ref: cancellation_request.parent_id > parent.parent_id
+Ref: classroom.program_id > program.program_id
+Ref: classroom.schedule_id > schedule.schedule_id
+Ref: classroom.substitute_teacher_id > teacher.teacher_id
+Ref: classroom.teacher_id > teacher.teacher_id
+Ref: conducted_classes.classroom_id > classroom.classroom_id
+Ref: conducted_classes.substitute_teacher_id > teacher.teacher_id
+Ref: enrollment.classroom_id > classroom.classroom_id
+Ref: enrollment.program_id > program.program_id
+Ref: enrollment.student_id > student.student_id
+Ref: financial_aid_application.parent_id > parent.parent_id
+Ref: parent.spouse_parent_id > parent.parent_id
+Ref: pending_subscription.application_id > student_application.application_id
+Ref: pending_subscription.enrollment_id > enrollment.enrollment_id
+Ref: pending_subscription.parent_id > parent.parent_id
+Ref: pending_subscription.program_id > program.program_id
+Ref: student_application.assessment_taker_teacher_id > teacher.teacher_id
+Ref: student_application.financial_aid_application_id > financial_aid_application.financial_aid_application_id
+Ref: student_application.parent_id > parent.parent_id
+Ref: student_application.program_id > program.program_id
+Ref: student_application.student_id > student.student_id
+Ref: student_parent.parent_id > parent.parent_id
+Ref: student_parent.student_id > student.student_id
+Ref: subscription.enrollment_id > enrollment.enrollment_id
+Ref: subscription.parent_id > parent.parent_id
+Ref: waitlist_entry.application_id > student_application.application_id
+Ref: waitlist_entry.program_id > program.program_id
+Ref: waitlist_entry.student_id > student.student_id
+
+// ============================================================
+// DynamoDB — deployed prod tables (stack Membership-Module-Prod-Env, us-east-1)
+// Keys/GSIs/TTL/stream/billing from `dynamodb describe-table` / `describe-time-to-live` (2026-11-11).
+// Non-key attributes are INFERRED from writer code (no items were read).
+// Types are DynamoDB types: S, N, BOOL, L, M. Physical name = "prod-<name>".
+// ============================================================
+
+Table ddb.users {
+  email S [pk, note: 'HASH. Not case-normalised by any writer; 0 mixed-case values in prod, Cognito pool case-insensitive [CONFIRMED, 08 R-13]']
+  phone_number S [note: 'GSI hash; PostConfirmation writes "" when Cognito has no phone']
+  first_name S
+  last_name S
+  role L [note: 'list of S, e.g. ["User"]; user/app.py can write any type. Assigned only by an Admin per owner [OWNER-CONFIRMED, 08 Q-13; code does not enforce it, conflict C-2]']
+  sub_roles L
+  membership_type S
+  membership_status S [note: '"none" | Stripe status | "canceled"']
+  membership_start_date S [note: 'YYYY-MM-DD or NULL']
+  membership_end_date S [note: 'YYYY-MM-DD or NULL']
+  sabeel_membership_id S [note: 'SBLL<NAME><YY><count+1> — built from full-table Scan COUNT']
+  dependants L [note: 'LEGACY: RDS student is authoritative [OWNER-CONFIRMED, 08 Q-9]. Type list on 35 of 317 items (34 non-empty) [CONFIRMED, counts only]; client pass-through']
+  profile_picture S [note: 'base64, up to ~350 KB']
+  address_line1 S
+  address_line2 S
+  city S
+  province S
+  postal_code S
+  country S
+  date_of_birth S
+  gender S
+  occupation S
+  indexes {
+    phone_number [note: 'GSI: phone-number-index (projection ALL)']
+  }
+  Note: 'DynamoDB: PAY_PER_REQUEST, TTL none, stream no. Physical: prod-users. PITR disabled; DeletionPolicy Retain. Also has emergency_contact_* attributes. DRIFT: template prod branch declares GSI phone-index on phonenumber.'
+}
+
+Table ddb.membership_applications {
+  email S [not null]
+  application_date S [not null, note: 'RANGE; ISO-8601 + Z']
+  membership_type S [note: 'member | associate']
+  status S [note: 'SUBMITTED | PENDING_REVIEW | REJECTED | PENDING_PAYMENT | ACTIVE | COMPLETE']
+  first_name S [note: 'copied from users']
+  last_name S [note: 'copied from users']
+  reference1 S [note: 'meaning [UNKNOWN]']
+  reference2 S
+  dependants S [note: 'type [UNKNOWN]']
+  indexes {
+    (email, application_date) [pk]
+  }
+  Note: 'DynamoDB: PAY_PER_REQUEST, TTL none, stream yes (NEW_AND_OLD_IMAGES -> MembershipApplicationsFunction, TRIM_HORIZON). Physical: prod-membership-applications.'
+}
+
+Table ddb.cancellation_requests {
+  email S [not null]
+  request_date S [not null, note: 'RANGE; YYYY-MM-DD (one request per email per day)']
+  subscription_id S [note: 'Stripe sub_ (read from Stripe at request time)']
+  account_name S
+  reason S
+  status S [note: 'pending | approved | rejected']
+  requested_at S
+  processed_at S
+  processed_by S [note: 'admin email']
+  indexes {
+    (email, request_date) [pk]
+    (status, request_date) [note: 'GSI: status-request_date-index (projection ALL)']
+  }
+  Note: 'DynamoDB: PAY_PER_REQUEST, TTL none, stream no. Physical: prod-cancellation-requests.'
+}
+
+Table ddb.references {
+  id S [pk, note: 'uuid4']
+  first_name S
+  last_name S
+  title S
+  profile_picture S [note: 'base64, up to ~350 KB']
+  Note: 'DynamoDB: PAY_PER_REQUEST, TTL none, stream no. Physical: prod-references.'
+}
+
+Table ddb.polls {
+  id S [pk, note: 'uuid4']
+  status S [note: 'draft | active | closed']
+  poll_type S
+  timestamp S [note: 'GSI range; ISO or NULL (scheduler due-time)']
+  title S
+  description S
+  created_at S
+  start_date S
+  end_date S
+  options L [note: 'list of M {id N, vote_count N, ...client fields}']
+  total_votes N
+  anonymous_voting BOOL
+  indexes {
+    (status, poll_type) [note: 'GSI: status-poll_type-index (projection ALL)']
+    (status, timestamp) [note: 'GSI: status-timestamp-index (projection ALL)']
+  }
+  Note: 'DynamoDB: PAY_PER_REQUEST, TTL none, stream no. Physical: prod-polls.'
+}
+
+Table ddb.votes {
+  poll_id_user_email S [pk, note: '"<poll_id>#<email>"']
+  poll_id S
+  user_email S
+  voted_at S
+  selected_option N
+  user_data M [note: 'full snapshot of the users item (PII)']
+  indexes {
+    (poll_id, voted_at) [note: 'GSI: poll_id-index (projection ALL)']
+    (user_email, voted_at) [note: 'GSI: user_email-index (projection ALL)']
+  }
+  Note: 'DynamoDB: PAY_PER_REQUEST, TTL none, stream no. Physical: prod-votes.'
+}
+
+Table ddb.announcements {
+  id S [pk, note: 'uuid4']
+  status S [note: 'active | inactive']
+  publish_date S [note: 'free-form string']
+  title S
+  body S
+  audience S [note: 'public | members | hidden']
+  expires_at S [note: 'never enforced']
+  indexes {
+    (status, publish_date) [note: 'GSI: status-publish_date-index (projection ALL)']
+  }
+  Note: 'DynamoDB: PAY_PER_REQUEST, TTL none (model has ttl field, never written), stream no. Physical: prod-announcements.'
+}
+
+Table ddb.customer_stripe_accounts {
+  email S [not null]
+  account_name S [not null, note: 'RANGE; lowercase']
+  customer_id S [note: 'Stripe cus_']
+  previous_customer_ids L [note: 'list of cus_']
+  indexes {
+    (email, account_name) [pk]
+    customer_id [note: 'GSI: customer-id-index (projection ALL) — never queried in code']
+  }
+  Note: 'DynamoDB: PAY_PER_REQUEST, TTL none, stream no. Physical: prod-customer-stripe-accounts.'
+}
+
+Table ddb.payment_accounts {
+  account_name S [pk, note: 'lowercase; e.g. schools']
+  secret_live_key S [note: 'KMS ciphertext (base64)']
+  public_live_key S [note: 'KMS ciphertext (base64)']
+  secret_test_key S [note: 'KMS ciphertext (base64)']
+  public_test_key S [note: 'KMS ciphertext (base64)']
+  webhook_secret S [note: 'KMS ciphertext (base64); one per account']
+  Note: 'DynamoDB: PAY_PER_REQUEST, TTL none, stream no. Physical: prod-payment-accounts.'
+}
+
+Table ddb.tax_receipts {
+  receipt_id S [pk, note: 'randomUUID']
+  email S
+  issued_at S
+  receipt_number S [note: 'SBLL-YYYY-[AGG-]<8 digits of Date.now>; not unique-enforced']
+  type S [note: 'individual | aggregate']
+  amount_cents N [note: 'integer cents']
+  donation_count N
+  account_name S
+  payment_intent_id S [note: 'Stripe pi_']
+  payment_date S
+  description S
+  donor_name S [note: 'PII copy']
+  donor_address S [note: 'PII copy']
+  indexes {
+    (email, issued_at) [note: 'GSI: email-issued_at-index (projection ALL)']
+  }
+  Note: 'DynamoDB: PAY_PER_REQUEST, TTL none, stream no. Physical: prod-tax-receipts. Written by tax_receipt/app.ts (Node).'
+}
+
+Table ddb.donation_schedules {
+  schedule_id S [pk, note: 'uuid4']
+  email S
+  created_at S
+  status S [note: 'active | cancelled | completed']
+  account_name S
+  amount_cents N [note: 'integer cents']
+  payment_method_id S [note: 'Stripe pm_']
+  donations L [note: 'list of M {date S, status S}']
+  indexes {
+    status [note: 'GSI: status-index (projection ALL)']
+    (email, created_at) [note: 'GSI: email-created_at-index (projection ALL)']
+  }
+  Note: 'DynamoDB: PAY_PER_REQUEST, TTL none, stream no. Physical: prod-donation-schedules.'
+}
+
+Table ddb.ramadan_config {
+  year N [pk, note: 'Hijri year']
+  start_date S
+  end_date S
+  enabled BOOL
+  Note: 'DynamoDB: PAY_PER_REQUEST, TTL none, stream no. Physical: prod-ramadan-config.'
+}
+
+Table ddb.subscriptions {
+  subscription_id S [pk, note: 'Stripe sub_']
+  email S
+  status S [note: 'Stripe status']
+  account_name S
+  customer_id S [note: 'Stripe cus_']
+  product_id S [note: 'Stripe prod_ = products.id']
+  product_name S [note: 'denormalised copy']
+  price_id S [note: 'Stripe price_']
+  amount N [note: 'integer cents']
+  currency S
+  interval S
+  current_period_start N [note: 'epoch']
+  current_period_end N [note: 'epoch']
+  cancel_at_period_end BOOL
+  created_at N [note: 'epoch']
+  updated_at S [note: 'ISO; two formats (+00:00 / Z)']
+  canceled_at N [note: 'epoch']
+  indexes {
+    (email, status) [note: 'GSI: email-status-index (projection ALL)']
+    (account_name, status) [note: 'GSI: account_name-status-index (projection ALL) — never queried in code']
+  }
+  Note: 'DynamoDB: PAY_PER_REQUEST, TTL none, stream no. Physical: prod-subscriptions. Mirror of Stripe written by webhook/app.py.'
+}
+
+Table ddb.partners {
+  id S [pk, note: 'partner_<uuid>']
+  name S
+  website_url S
+  logo_image_key S [note: 'S3 key partners/<id>/logo.<ext>']
+  Note: 'DynamoDB: PAY_PER_REQUEST, TTL none, stream no. Physical: prod-partners.'
+}
+
+Table ddb.categories {
+  name S [pk, note: 'lowercase']
+  banner_image_key S [note: 'S3 key or NULL attribute']
+  product_count N [note: 'counter maintained by product/app.py ADD ±1']
+  Note: 'DynamoDB: PAY_PER_REQUEST, TTL none, stream no. Physical: prod-categories.'
+}
+
+Table ddb.products {
+  id S [pk, note: 'Stripe prod_ (stripe/membership) or uuid4 (partner)']
+  product_type S [note: 'stripe | partner | membership — 3 entity shapes in one table']
+  account_name S
+  category S
+  name S
+  description S
+  long_description S
+  banner_image_key S
+  featured BOOL
+  visibility S
+  status S
+  mode S [note: 'payment | subscription']
+  currency S
+  interval S
+  default_price_id S [note: 'Stripe price_']
+  price_in_cents N [note: 'integer cents']
+  goal N [note: 'integer cents']
+  close_on_goal_completion BOOL
+  partner_ids L [note: 'list of partners.id']
+  total_raised N [note: 'integer cents; webhook counter']
+  donor_count N [note: 'webhook counter (counts payments)']
+  highest_donation N [note: 'written as 0 on create (models/product.py:167, product/app.py:434-437); never updated']
+  indexes {
+    (product_type, id) [note: 'GSI: type-index (projection ALL)']
+    (account_name, id) [note: 'GSI: account-index (projection ALL)']
+    (category, product_type) [note: 'GSI: category-index (projection ALL)']
+  }
+  Note: 'DynamoDB: PAY_PER_REQUEST, TTL none, stream no. Physical: prod-products.'
+}
+
+// ============================================================
+// Table groups
+// ============================================================
+TableGroup rds {
+  program
+  academic_term
+  schedule
+  teacher
+  parent
+  student
+  student_parent
+  classroom
+  enrollment
+  conducted_classes
+  attendance
+  financial_aid_application
+  student_application
+  waitlist_entry
+  book_fee
+  subscription
+  pending_subscription
+  cancellation_request
+  school_system_settings
+  alembic_version
+}
+
+TableGroup dynamodb {
+  ddb.users
+  ddb.membership_applications
+  ddb.cancellation_requests
+  ddb.references
+  ddb.polls
+  ddb.votes
+  ddb.announcements
+  ddb.customer_stripe_accounts
+  ddb.payment_accounts
+  ddb.tax_receipts
+  ddb.donation_schedules
+  ddb.ramadan_config
+  ddb.subscriptions
+  ddb.partners
+  ddb.categories
+  ddb.products
+}
+
+// ============================================================
+// Unenforced relationships inside RDS (code relies on them; no FK)
+// ============================================================
+Ref: teacher.email - parent.email // NOT ENFORCED: same person as teacher+parent matched by case-sensitive email (teacher discount)
+Ref: enrollment.(student_id, program_id) - student_application.(student_id, program_id) // NOT ENFORCED: enrollment<->application matched by (student, program), .first()
+Ref: book_fee.(student_id, program_id) - student_application.(student_id, program_id) // NOT ENFORCED: book fee<->application matched by (student, program)
+Ref: student_application.(student_id, parent_id) > student_parent.(student_id, parent_id) // NOT ENFORCED: applicant parent not checked against student_parent
+
+// ============================================================
+// Unenforced relationships inside DynamoDB
+// ============================================================
+Ref: ddb.membership_applications.email > ddb.users.email // NOT ENFORCED
+Ref: ddb.cancellation_requests.email > ddb.users.email // NOT ENFORCED
+Ref: ddb.cancellation_requests.subscription_id > ddb.subscriptions.subscription_id // NOT ENFORCED (value taken from Stripe, not this table)
+Ref: ddb.cancellation_requests.account_name > ddb.payment_accounts.account_name // NOT ENFORCED
+Ref: ddb.votes.poll_id > ddb.polls.id // NOT ENFORCED (poll delete leaves votes)
+Ref: ddb.votes.user_email > ddb.users.email // NOT ENFORCED
+Ref: ddb.customer_stripe_accounts.email > ddb.users.email // NOT ENFORCED
+Ref: ddb.customer_stripe_accounts.account_name > ddb.payment_accounts.account_name // NOT ENFORCED
+Ref: ddb.subscriptions.email > ddb.users.email // NOT ENFORCED
+Ref: ddb.subscriptions.account_name > ddb.payment_accounts.account_name // NOT ENFORCED
+Ref: ddb.subscriptions.product_id > ddb.products.id // NOT ENFORCED
+Ref: ddb.products.account_name > ddb.payment_accounts.account_name // NOT ENFORCED
+Ref: ddb.products.category > ddb.categories.name // NOT ENFORCED (product_count counter maintained by hand)
+Ref: ddb.products.partner_ids > ddb.partners.id // NOT ENFORCED (list attribute; validated on create only)
+Ref: ddb.donation_schedules.email > ddb.users.email // NOT ENFORCED
+Ref: ddb.donation_schedules.account_name > ddb.payment_accounts.account_name // NOT ENFORCED
+Ref: ddb.tax_receipts.email > ddb.users.email // NOT ENFORCED
+Ref: ddb.tax_receipts.account_name > ddb.payment_accounts.account_name // NOT ENFORCED
+
+// ============================================================
+// Cross-store relationships (RDS <-> DynamoDB)
+// ============================================================
+Ref: parent.email - ddb.users.email // CROSS-STORE: parent identity; RDS row by PostAuthentication, Dynamo row by PostConfirmation
+Ref: teacher.email - ddb.users.email // CROSS-STORE: teacher row synced from users.role by identity_service only
+Ref: cancellation_request.processed_by > ddb.users.email // CROSS-STORE: admin email
+Ref: parent.email - ddb.customer_stripe_accounts.email // CROSS-STORE: Stripe cus_ for (email, 'schools') is resolved from Dynamo; not stored in RDS

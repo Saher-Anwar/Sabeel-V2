@@ -1,0 +1,1907 @@
+// =====================================================================================
+// 05 – Data model (target system) [PROPOSED]
+// Engine: RDS PostgreSQL 18 (ADR-05). One database, one schema `app`. No DynamoDB.
+// Companion: 05-data-model.md (conventions, query patterns, concurrency, data mapping).
+//
+// Conventions (05 §2):
+//   * id = uuid. The app supplies it with stdlib uuid.uuid7() (06 B-14, needed before INSERT for Stripe keys);
+//     DEFAULT uuidv7() (PG 18) is only a fallback. Legacy RDS/DynamoDB uuid4 ids are kept as-is by the ETL.
+//   * Every timestamp is timestamptz (UTC). Calendar days (school dates) are `date` in America/Toronto.
+//   * Money = bigint minor units `<name>_minor` + `currency char(3)` lowercase, CHECK currency = 'cad'. No defaults.
+//   * Status sets = Postgres ENUM (closed state machines). Open sets = varchar + CHECK. Admin-defined sets = rows.
+//   * Tenant = school (ADR-07). School-owned tables carry school_id NOT NULL + UNIQUE (id, school_id), and every
+//     child references its parent through (parent_id, school_id), so a row can never point into another school.
+//   * Default FK action is RESTRICT. CASCADE / SET NULL only where stated on the Ref.
+//   * Partial unique indexes, expression indexes and the `operation` view cannot be expressed in DBML;
+//     they are listed in each table Note and created by the Alembic baseline.
+//   * version int = optimistic lock (ETag / If-Match, 02 C-9a); bumped by SQLAlchemy version_id_col.
+//   * updated_at is set by the BEFORE UPDATE trigger `touch_updated_at()` on every table that has it.
+//   * Billing tables with nullable school_id (stripe_customer, payment_attempt, stripe_subscription, refund, dispute,
+//     outbox) have a BEFORE INSERT/UPDATE trigger `sync_school_from_account()`: it sets school_id from
+//     stripe_account.school_id and raises if a different value was supplied, so a school-account row can never
+//     carry a NULL school_id and skip the MATCH SIMPLE composite FK.
+// =====================================================================================
+
+// ------------------------------------------------------------------ Enums
+Enum app_user_status {
+  active
+  disabled
+  anonymised [note: 'PII columns nulled (PIPEDA erasure); row kept for FKs']
+}
+Enum school_status {
+  active
+  inactive
+}
+Enum program_type {
+  weekday
+  weekend
+  hafiz_boys
+  hafiz_girls
+}
+Enum weekend_day {
+  saturday
+  sunday
+}
+Enum program_status {
+  draft
+  active
+  archived
+}
+Enum stripe_sync_status {
+  pending
+  synced
+  failed
+}
+Enum term_type {
+  fall
+  winter
+}
+Enum student_gender {
+  female
+  male
+}
+Enum application_type {
+  new
+  transition
+  renewal
+}
+Enum application_status {
+  created
+  submitted
+  approved
+  rejected
+  withdrawn
+  cancelled
+}
+Enum book_fee_exemption {
+  none
+  automatic
+  manual
+}
+Enum waitlist_status {
+  waiting
+  placed
+  cancelled
+}
+Enum enrollment_status {
+  pending_confirmation
+  active
+  dropped
+  completed
+}
+Enum attendance_status {
+  present
+  absent
+  excused
+  late
+}
+Enum aid_status {
+  submitted
+  approved
+  denied
+}
+Enum book_fee_status {
+  pending
+  payment_failed
+  paid
+  exempt
+  partially_refunded
+  refunded
+  disputed_lost
+  void [note: 'application withdrawn or cancelled before payment']
+}
+Enum request_status {
+  pending
+  approved
+  denied
+}
+Enum discount_type {
+  financial_aid
+  teacher
+  sibling_tier
+}
+Enum record_status {
+  active
+  archived
+}
+Enum stripe_account_purpose {
+  donations
+  membership
+  school
+}
+Enum stripe_account_status {
+  pending
+  active
+  deactivated
+}
+Enum attempt_kind {
+  donation
+  donation_subscription
+  membership_subscription
+  scheduled_donation
+  book_fee_offsession
+  book_fee_checkout
+  setup
+}
+Enum attempt_status {
+  pending
+  open
+  requires_action
+  processing
+  succeeded
+  failed
+  canceled
+}
+Enum subscription_kind {
+  tuition
+  donation
+  membership
+}
+Enum subscription_status {
+  scheduled
+  creating
+  incomplete
+  incomplete_expired
+  active
+  past_due
+  unpaid
+  canceled
+}
+Enum refund_status {
+  pending
+  requires_action
+  succeeded
+  failed
+  canceled
+}
+Enum dispute_status {
+  warning_needs_response
+  warning_under_review
+  warning_closed
+  needs_response
+  under_review
+  won
+  lost
+}
+Enum stripe_event_status {
+  received
+  processed
+  ignored
+  failed
+  rejected_unknown_account
+  rejected_pending
+  rejected_deactivated
+  rejected_mode
+  rejected_bad_context
+}
+Enum outbox_status {
+  pending
+  sending
+  done
+  paused
+  dead
+}
+Enum product_type {
+  donation
+  membership
+  partner
+}
+Enum product_status {
+  draft
+  active
+  archived
+}
+Enum audience {
+  public
+  members
+  hidden
+}
+Enum price_mode {
+  fixed
+  flexible
+}
+Enum billing_interval {
+  one_time
+  month
+  year
+}
+Enum membership_type {
+  member
+  associate
+}
+Enum membership_application_status {
+  submitted
+  pending_review
+  pending_payment
+  active
+  rejected
+  withdrawn
+}
+Enum membership_status {
+  active
+  past_due
+  ended
+}
+Enum schedule_status {
+  active
+  cancelled
+  completed
+}
+Enum schedule_item_status {
+  pending
+  processing
+  succeeded
+  failed
+  cancelled
+}
+Enum receipt_type {
+  individual
+  aggregate
+}
+Enum receipt_status {
+  issued
+  voided
+}
+Enum poll_status {
+  draft
+  active
+  closed
+}
+Enum announcement_status {
+  draft
+  published
+  archived
+}
+Enum media_purpose {
+  avatar
+  student_photo
+  banner
+  logo
+  reference_photo
+  homework
+  aid_document
+  tax_receipt_pdf
+}
+Enum media_bucket {
+  private
+  public_media
+}
+Enum media_status {
+  pending_upload
+  ready
+  deleted
+}
+Enum idempotency_state {
+  in_flight
+  completed
+}
+Enum notification_status {
+  queued
+  sending
+  sent
+  failed
+  suppressed
+  bounced
+  complained
+}
+Enum actor_type {
+  user
+  system
+  stripe
+}
+
+// =====================================================================================
+// identity
+// =====================================================================================
+Table app_user {
+  id uuid [pk, default: `uuidv7()`]
+  cognito_sub uuid [unique, note: 'Cognito sub, the only identity key (ADR-08, A-4). NULL until the first sign-in of a migrated user; JIT fills it']
+  email varchar(320) [unique, note: 'Lower-cased on write (DM-4); copied from Cognito at JIT. Never a join key. NULL only when anonymised']
+  phone_e164 varchar(16) [note: 'NULL when unknown (legacy "" → NULL, DM-8)']
+  first_name varchar(100)
+  last_name varchar(100)
+  avatar_media_id uuid
+  date_of_birth date
+  gender varchar(32) [note: 'free text as entered by the member (legacy users.gender)']
+  occupation varchar(100)
+  address_line1 varchar(200) [note: 'Donor address; needed on CRA receipts']
+  address_line2 varchar(200)
+  city varchar(100)
+  province char(2)
+  postal_code varchar(10)
+  country char(2)
+  emergency_contact_name varchar(200)
+  emergency_contact_phone varchar(16)
+  status app_user_status [not null, default: 'active']
+  last_seen_at timestamptz
+  anonymised_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  indexes {
+    (created_at, id) [name: 'ix_app_user_created']
+    phone_e164 [name: 'uq_app_user_phone', note: 'UNIQUE partial WHERE phone_e164 IS NOT NULL']
+  }
+  checks {
+    `email = lower(btrim(email))` [name: 'ck_app_user_email_lower']
+    `phone_e164 ~ '^\+[1-9][0-9]{6,14}$'` [name: 'ck_app_user_phone']
+    `(status = 'anonymised') = (anonymised_at IS NOT NULL)` [name: 'ck_app_user_anonymised']
+    `status = 'anonymised' OR email IS NOT NULL` [name: 'ck_app_user_email_required']
+  }
+  Note: 'One row per person (member, parent, donor, staff). Never hard-deleted; erasure = anonymise.'
+}
+
+Table role {
+  id uuid [pk, default: `uuidv7()`]
+  name varchar(64) [not null]
+  description varchar(500)
+  is_system boolean [not null, default: false, note: 'Seeded default roles (02 §2). Editable, not deletable']
+  created_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  Note: 'Admin-built roles (FR-11). UNIQUE expression index uq_role_name ON (lower(name)).'
+}
+
+Table role_permission {
+  role_id uuid [not null]
+  permission varchar(64) [not null, note: 'Code-defined permission key (02 §2), e.g. school.enrolment. Validated against the code list on write']
+  indexes {
+    (role_id, permission) [pk]
+    permission [name: 'ix_role_permission_permission']
+  }
+  checks {
+    `permission ~ '^[a-z_]+(\.[a-z_]+)?$'` [name: 'ck_role_permission_format']
+  }
+}
+
+Table role_assignment {
+  id uuid [pk, default: `uuidv7()`]
+  app_user_id uuid [not null]
+  role_id uuid [not null]
+  school_id uuid [note: 'NULL = org scope; set = school:<id> scope (ADR-07 layer 2)']
+  granted_by uuid
+  granted_at timestamptz [not null, default: `now()`]
+  indexes {
+    (app_user_id, role_id, school_id) [unique, name: 'uq_role_assignment', note: 'NULLS NOT DISTINCT (PG 15+), so an org grant is unique too']
+    role_id [name: 'ix_role_assignment_role']
+    school_id [name: 'ix_role_assignment_school']
+  }
+  Note: 'Revoke = DELETE (audit_event keeps the history). Deny by default (ADR-08).'
+}
+
+Table parent {
+  id uuid [pk, default: `uuidv7()`]
+  app_user_id uuid [not null, unique]
+  spouse_parent_id uuid
+  spouse_name varchar(200)
+  spouse_email varchar(320)
+  spouse_phone_e164 varchar(16)
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  indexes {
+    spouse_parent_id [name: 'ix_parent_spouse']
+  }
+  checks {
+    `spouse_parent_id IS DISTINCT FROM id` [name: 'ck_parent_not_own_spouse']
+  }
+  Note: 'Org-level: a family may apply to several schools (00 OQ-9). School staff see a parent only through their school rows.'
+}
+
+Table student {
+  id uuid [pk, default: `uuidv7()`]
+  first_name varchar(100) [not null]
+  last_name varchar(100) [not null]
+  date_of_birth date
+  gender student_gender [note: 'Legacy boolean mapping is an Open Question']
+  medical_notes text [note: 'Minor health data (NFR-21). Never logged']
+  special_care_options text
+  preferred_language varchar(35) [note: 'BCP 47 tag']
+  photo_media_id uuid
+  memorized_3_juz boolean [not null, default: false]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  Note: 'Org-level child profile, owned by its guardians (NFR-15: single source of truth for children).'
+}
+
+Table student_guardian {
+  student_id uuid [not null]
+  parent_id uuid [not null]
+  relationship varchar(32) [not null, note: 'free text as entered (legacy relationship_type)']
+  created_at timestamptz [not null, default: `now()`]
+  indexes {
+    (student_id, parent_id) [pk]
+    parent_id [name: 'ix_student_guardian_parent']
+  }
+}
+
+Table teacher {
+  id uuid [pk, default: `uuidv7()`]
+  school_id uuid [not null]
+  app_user_id uuid [not null]
+  is_active boolean [not null, default: true, note: 'false when the Teacher assignment is revoked; row kept for history']
+  joined_on date [not null]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  indexes {
+    (school_id, app_user_id) [unique, name: 'uq_teacher_school_user']
+    (id, school_id) [unique, name: 'uq_teacher_id_school']
+    app_user_id [name: 'ix_teacher_app_user', note: 'teacher discount: is this parent a teacher?']
+  }
+  Note: 'Created by a Teacher role assignment at school scope (02 §3.2).'
+}
+
+// =====================================================================================
+// school (catalogue and setup)
+// =====================================================================================
+Table school {
+  id uuid [pk, default: `uuidv7()`]
+  name varchar(200) [not null, unique]
+  status school_status [not null, default: 'active']
+  created_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  Note: 'The tenant (ADR-07). Its Stripe account is the active stripe_account row with purpose = school.'
+}
+
+Table program {
+  id uuid [pk, default: `uuidv7()`]
+  school_id uuid [not null]
+  type program_type [not null]
+  weekend_day weekend_day [note: 'Set iff type = weekend; Sat/Sun pairing = same (school, type, start_year), other day']
+  start_year smallint [not null]
+  end_year smallint [not null]
+  max_classes smallint [not null]
+  price_minor bigint [not null, note: 'Monthly tuition before discounts']
+  book_fee_minor bigint [not null]
+  currency char(3) [not null]
+  status program_status [not null, default: 'draft']
+  stripe_account_ref uuid [note: 'School account the Product/Price live on; set when the outbox creates them']
+  stripe_product_id varchar(255)
+  stripe_price_id varchar(255) [note: 'Current Price; a price change creates a new Price (DM-24)']
+  stripe_sync_status stripe_sync_status [not null, default: 'pending']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  indexes {
+    (id, school_id) [unique, name: 'uq_program_id_school']
+    (school_id, type, weekend_day, start_year) [unique, name: 'uq_program_offering', note: 'NULLS NOT DISTINCT']
+    (school_id, status, created_at) [name: 'ix_program_school_status']
+    (stripe_account_ref, school_id) [name: 'ix_program_stripe_account']
+  }
+  checks {
+    `(type = 'weekend') = (weekend_day IS NOT NULL)` [name: 'ck_program_weekend_day']
+    `end_year >= start_year` [name: 'ck_program_years']
+    `max_classes > 0` [name: 'ck_program_max_classes']
+    `price_minor >= 0 AND book_fee_minor >= 0` [name: 'ck_program_amounts']
+    `currency = 'cad'` [name: 'ck_program_currency']
+    `status <> 'active' OR stripe_price_id IS NOT NULL` [name: 'ck_program_active_priced']
+  }
+}
+
+Table academic_term {
+  id uuid [pk, default: `uuidv7()`]
+  school_id uuid [not null]
+  program_id uuid [not null]
+  term_type term_type [not null]
+  name varchar(100) [not null]
+  start_date date [not null]
+  end_date date [not null]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  indexes {
+    (program_id, term_type) [unique, name: 'uq_term_program_type', note: 'exactly one fall and one winter per program (04 §4.3)']
+    (school_id, created_at) [name: 'ix_term_school']
+  }
+  checks {
+    `end_date > start_date` [name: 'ck_term_dates']
+  }
+}
+
+Table schedule {
+  id uuid [pk, default: `uuidv7()`]
+  school_id uuid [not null]
+  start_time time [not null]
+  end_time time [not null]
+  days_of_week smallint[] [not null, note: 'ISO weekdays 1 = Mon … 7 = Sun; a value set, not a relation']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  indexes {
+    (id, school_id) [unique, name: 'uq_schedule_id_school']
+    (school_id, created_at) [name: 'ix_schedule_school']
+  }
+  checks {
+    `end_time > start_time` [name: 'ck_schedule_times']
+    `cardinality(days_of_week) BETWEEN 1 AND 7 AND days_of_week <@ ARRAY[1,2,3,4,5,6,7]::smallint[]` [name: 'ck_schedule_days']
+  }
+}
+
+Table classroom {
+  id uuid [pk, default: `uuidv7()`]
+  school_id uuid [not null]
+  program_id uuid [not null]
+  schedule_id uuid [not null]
+  teacher_id uuid
+  substitute_teacher_id uuid
+  name varchar(100) [not null]
+  capacity smallint [not null]
+  min_age smallint
+  max_age smallint
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  indexes {
+    (id, school_id) [unique, name: 'uq_classroom_id_school']
+    (id, program_id) [unique, name: 'uq_classroom_id_program', note: 'target of enrollment (classroom_id, program_id)']
+    (program_id, name) [unique, name: 'uq_classroom_name']
+    (school_id, created_at) [name: 'ix_classroom_school']
+    teacher_id [name: 'ix_classroom_teacher']
+    substitute_teacher_id [name: 'ix_classroom_substitute']
+    schedule_id [name: 'ix_classroom_schedule']
+  }
+  checks {
+    `capacity > 0` [name: 'ck_classroom_capacity']
+    `min_age IS NULL OR max_age IS NULL OR min_age <= max_age` [name: 'ck_classroom_ages']
+    `substitute_teacher_id IS DISTINCT FROM teacher_id` [name: 'ck_classroom_substitute']
+  }
+  Note: 'Capacity: enrol/place/move lock this row FOR UPDATE, then count live enrollments (DM-10).'
+}
+
+Table discount {
+  id uuid [pk, default: `uuidv7()`]
+  school_id uuid [not null]
+  type discount_type [not null, note: 'Rule implemented in code; a new type = new enum value + code (FR-10)']
+  name varchar(100) [not null]
+  params jsonb [not null, note: 'Rule parameters, validated per type by Pydantic. teacher: {same_program_type_percent: 40, other_program_type_percent: 25}; sibling_tier: {tiers: [0, 20, 40]}; financial_aid: {} (percent comes from the aid decision)']
+  priority smallint [not null, note: 'Lower wins; one discount applies per application (financial_service rule: aid 10 < teacher 20 < sibling 30)']
+  status record_status [not null, default: 'active']
+  created_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  indexes {
+    (id, school_id) [unique, name: 'uq_discount_id_school']
+    (school_id, name) [unique, name: 'uq_discount_name']
+  }
+  checks {
+    `jsonb_typeof(params) = 'object'` [name: 'ck_discount_params_object']
+  }
+}
+
+Table program_discount {
+  program_id uuid [not null]
+  discount_id uuid [not null]
+  school_id uuid [not null]
+  attached_by uuid
+  attached_at timestamptz [not null, default: `now()`]
+  indexes {
+    (program_id, discount_id) [pk]
+    discount_id [name: 'ix_program_discount_discount']
+  }
+  Note: 'Attach/detach (PUT/DELETE, 02 §3.3). A program may have none, some or all (Q-11).'
+}
+
+// =====================================================================================
+// enrolment (applications, placement, classes, aid, fees)
+// =====================================================================================
+Table student_application {
+  id uuid [pk, default: `uuidv7()`]
+  school_id uuid [not null]
+  program_id uuid [not null]
+  student_id uuid [not null]
+  parent_id uuid [not null, note: 'Applicant; must be a guardian of the student (composite FK)']
+  application_type application_type [not null]
+  status application_status [not null, default: 'created']
+  consented boolean [not null, default: false, note: 'Guardian consent (NFR-22)']
+  photo_consented boolean [not null, default: false]
+  consented_at timestamptz
+  financial_aid_application_id uuid
+  assessment_teacher_id uuid
+  assessment_complete boolean [not null, default: false]
+  passed_assessment boolean
+  assessment_notes text
+  book_fee_exemption book_fee_exemption [not null, default: 'none']
+  applied_discount_id uuid [note: 'The one discount that won (priority); NULL = none']
+  discount_percent_applied smallint [not null, default: 0]
+  stripe_account_ref uuid [note: 'Account the saved card lives on']
+  stripe_payment_method_id varchar(255) [note: 'pm_ saved by SetupIntent (U-5)']
+  payment_method_verified_at timestamptz
+  notes text
+  submitted_at timestamptz
+  decided_at timestamptz
+  decided_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  indexes {
+    (id, school_id) [unique, name: 'uq_application_id_school']
+    (id, program_id) [unique, name: 'uq_application_id_program']
+    (id, student_id, program_id) [unique, name: 'uq_application_id_student_program', note: 'target of enrollment and book_fee (DM-19)']
+    (student_id, program_id) [name: 'uq_application_live', note: 'UNIQUE partial WHERE status IN (created, submitted, approved)']
+    (school_id, status, created_at) [name: 'ix_application_school_status']
+    (parent_id, created_at) [name: 'ix_application_parent']
+    (parent_id, status) [name: 'ix_application_parent_status', note: 'sibling-tier ranking']
+    program_id [name: 'ix_application_program']
+    financial_aid_application_id [name: 'ix_application_aid']
+    assessment_teacher_id [name: 'ix_application_assessor']
+    applied_discount_id [name: 'ix_application_discount']
+    (student_id, parent_id) [name: 'ix_application_guardian']
+    (stripe_account_ref, school_id) [name: 'ix_application_stripe_account']
+  }
+  checks {
+    `discount_percent_applied BETWEEN 0 AND 100` [name: 'ck_application_discount_range']
+    `submitted_at IS NULL OR consented` [name: 'ck_application_consent_before_submit']
+    `status NOT IN ('submitted','approved','rejected') OR submitted_at IS NOT NULL` [name: 'ck_application_submitted_at']
+    `consented = (consented_at IS NOT NULL)` [name: 'ck_application_consented_at']
+    `(stripe_payment_method_id IS NULL) = (stripe_account_ref IS NULL)` [name: 'ck_application_pm_account']
+    `status NOT IN ('approved','rejected') OR decided_at IS NOT NULL` [name: 'ck_application_decided']
+    `status NOT IN ('created','submitted') OR decided_at IS NULL` [name: 'ck_application_undecided']
+  }
+}
+
+Table waitlist_entry {
+  id uuid [pk, default: `uuidv7()`]
+  school_id uuid [not null]
+  application_id uuid [not null, unique]
+  program_id uuid [not null, note: 'Copy of the application program, enforced by composite FK']
+  status waitlist_status [not null, default: 'waiting']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  indexes {
+    (program_id, status, created_at) [name: 'ix_waitlist_program_fifo', note: 'placement order']
+    (school_id, status, created_at) [name: 'ix_waitlist_school']
+  }
+}
+
+Table enrollment {
+  id uuid [pk, default: `uuidv7()`]
+  school_id uuid [not null]
+  student_id uuid [not null]
+  program_id uuid [not null, note: 'Must equal the classroom program (composite FK; 04 §4.3 drift closed)']
+  classroom_id uuid [not null]
+  application_id uuid [note: 'NULL only for manual enrolments (POST …/enrollments)']
+  status enrollment_status [not null, default: 'pending_confirmation']
+  enrolled_on date [not null]
+  dropped_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  indexes {
+    (id, school_id) [unique, name: 'uq_enrollment_id_school']
+    (id, student_id) [unique, name: 'uq_enrollment_id_student']
+    (student_id, program_id) [name: 'uq_enrollment_live', note: 'UNIQUE partial WHERE status <> dropped (legacy rule kept)']
+    application_id [name: 'uq_enrollment_application_live', note: 'UNIQUE partial WHERE status <> dropped']
+    (classroom_id, status) [name: 'ix_enrollment_classroom_status', note: 'capacity count']
+    (school_id, created_at) [name: 'ix_enrollment_school']
+    (program_id, student_id) [name: 'ix_enrollment_program_student']
+    (student_id, status) [name: 'ix_enrollment_student']
+    application_id [name: 'ix_enrollment_application']
+  }
+  checks {
+    `(status = 'dropped') = (dropped_at IS NOT NULL)` [name: 'ck_enrollment_dropped']
+  }
+}
+
+Table conducted_class {
+  id uuid [pk, default: `uuidv7()`]
+  school_id uuid [not null]
+  classroom_id uuid [not null]
+  class_date date [not null, note: 'America/Toronto calendar day']
+  substitute_teacher_id uuid
+  lesson_summary text
+  homework_media_id uuid
+  recorded_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  indexes {
+    (id, school_id) [unique, name: 'uq_conducted_class_id_school']
+    (classroom_id, class_date) [unique, name: 'uq_conducted_class_day', note: 'one session per classroom per day (Open Question)']
+    (school_id, class_date) [name: 'ix_conducted_class_school_date']
+    substitute_teacher_id [name: 'ix_conducted_class_substitute']
+  }
+}
+
+Table attendance {
+  conducted_class_id uuid [not null]
+  student_id uuid [not null]
+  school_id uuid [not null]
+  status attendance_status [not null]
+  notes varchar(500)
+  recorded_by uuid
+  updated_at timestamptz [not null, default: `now()`]
+  indexes {
+    (conducted_class_id, student_id) [pk]
+    student_id [name: 'ix_attendance_student', note: 'parent view GET /v1/attendance']
+  }
+  Note: 'Replaced as a set per class (PUT …/attendance) inside one transaction.'
+}
+
+Table financial_aid_application {
+  id uuid [pk, default: `uuidv7()`]
+  school_id uuid [not null]
+  parent_id uuid [not null]
+  status aid_status [not null, default: 'submitted']
+  notes text
+  discount_percent_granted smallint
+  decision_reason varchar(500)
+  decided_at timestamptz
+  decided_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  indexes {
+    (id, school_id) [unique, name: 'uq_aid_id_school']
+    (id, school_id, parent_id) [unique, name: 'uq_aid_id_school_parent', note: 'target of student_application (aid, school, parent)']
+    (school_id, status, created_at) [name: 'ix_aid_school_status']
+    (parent_id, created_at) [name: 'ix_aid_parent']
+  }
+  checks {
+    `discount_percent_granted IS NULL OR discount_percent_granted BETWEEN 0 AND 100` [name: 'ck_aid_percent']
+    `(status = 'approved') = (discount_percent_granted IS NOT NULL)` [name: 'ck_aid_approved_percent']
+    `(status = 'submitted') = (decided_at IS NULL)` [name: 'ck_aid_decided']
+  }
+}
+
+Table financial_aid_document {
+  id uuid [pk, default: `uuidv7()`]
+  school_id uuid [not null]
+  financial_aid_application_id uuid [not null]
+  media_object_id uuid [not null, unique]
+  uploaded_by uuid [not null]
+  created_at timestamptz [not null, default: `now()`]
+  indexes {
+    financial_aid_application_id [name: 'ix_aid_document_application']
+  }
+  Note: 'Replaces s3_folder_url keyed by parent email (04 §4.3). Download URLs are audited (aid_document.url_issued).'
+}
+
+Table book_fee {
+  id uuid [pk, default: `uuidv7()`]
+  school_id uuid [not null]
+  application_id uuid [not null, unique]
+  student_id uuid [not null]
+  program_id uuid [not null]
+  amount_minor bigint [not null]
+  currency char(3) [not null]
+  status book_fee_status [not null, default: 'pending']
+  settled_at timestamptz
+  settled_by uuid [note: 'Staff user for mark-paid / exempt; NULL when Stripe settled it']
+  settle_note varchar(500)
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  indexes {
+    (id, school_id) [unique, name: 'uq_book_fee_id_school']
+    (student_id, program_id) [name: 'uq_book_fee_student_program', note: 'UNIQUE partial WHERE status <> void – legacy rule; blocks a second fee (STR-22) but allows re-applying']
+    (school_id, status, created_at) [name: 'ix_book_fee_school_status']
+    program_id [name: 'ix_book_fee_program']
+  }
+  checks {
+    `amount_minor >= 0` [name: 'ck_book_fee_amount']
+    `currency = 'cad'` [name: 'ck_book_fee_currency']
+    `status IN ('pending','payment_failed','void') OR settled_at IS NOT NULL` [name: 'ck_book_fee_settled']
+    `status NOT IN ('pending','payment_failed') OR settled_at IS NULL` [name: 'ck_book_fee_unsettled']
+  }
+  Note: 'Stripe ids moved to payment_attempt (03 Requests). Paid via Stripe = a succeeded attempt.'
+}
+
+Table cancellation_request {
+  id uuid [pk, default: `uuidv7()`]
+  school_id uuid [not null]
+  enrollment_id uuid [not null]
+  student_id uuid [not null, note: 'The enrolled student; binds the requester to a guardian']
+  parent_id uuid [not null]
+  status request_status [not null, default: 'pending']
+  reason varchar(1000)
+  decision_reason varchar(1000)
+  requested_at timestamptz [not null, default: `now()`]
+  decided_at timestamptz
+  decided_by uuid [note: 'app_user id; replaces processed_by email']
+  version int [not null, default: 0]
+  indexes {
+    enrollment_id [name: 'uq_cancellation_pending', note: 'UNIQUE partial WHERE status = pending']
+    (school_id, status, requested_at) [name: 'ix_cancellation_school_status']
+    (parent_id, requested_at) [name: 'ix_cancellation_parent']
+    (student_id, parent_id) [name: 'ix_cancellation_guardian']
+    enrollment_id [name: 'ix_cancellation_enrollment', note: 'FK support (the partial unique does not cover all rows)']
+  }
+  checks {
+    `(status = 'pending') = (decided_at IS NULL)` [name: 'ck_cancellation_decided']
+  }
+  Note: 'Tuition cancellation (FR-3/FR-5).'
+}
+
+// =====================================================================================
+// billing (Stripe registry, mirrors, outbox; refines the 03-stripe fragment)
+// =====================================================================================
+Table stripe_account {
+  id uuid [pk, default: `uuidv7()`]
+  stripe_account_id varchar(255) [not null, note: 'acct_…']
+  livemode boolean [not null, note: 'Must match the environment (adapter + verification)']
+  purpose stripe_account_purpose [not null]
+  school_id uuid
+  publishable_key varchar(255) [not null, note: 'pk_ – public data. NO secret or restricted key column exists (NFR-29, CR-1)']
+  status stripe_account_status [not null, default: 'pending']
+  status_reason varchar(64) [note: 'not_in_org, id_mismatch, mode_mismatch, charges_disabled, pk_mismatch, unreachable, duplicate']
+  consecutive_health_failures smallint [not null, default: 0]
+  verified_at timestamptz [note: 'worker checks passed (GET /v1/account, 03 §3.4)']
+  pk_verified_at timestamptz [note: 'publishable-key probe passed (POST …/confirm-probe, 02 §3.1)']
+  deactivated_at timestamptz
+  created_by uuid [note: 'NULL = seeded by the ETL']
+  updated_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  indexes {
+    (stripe_account_id, livemode) [unique, name: 'uq_stripe_account_acct']
+    (id, school_id) [unique, name: 'uq_stripe_account_id_school', note: 'target of every (stripe_account_ref, school_id) FK']
+    school_id [name: 'uq_stripe_account_active_school', note: 'UNIQUE partial WHERE status = active AND purpose = school']
+    purpose [name: 'uq_stripe_account_active_purpose', note: 'UNIQUE partial WHERE status = active AND purpose <> school']
+    school_id [name: 'ix_stripe_account_school']
+  }
+  checks {
+    `stripe_account_id ~ '^acct_[A-Za-z0-9]+$'` [name: 'ck_stripe_account_id']
+    `(purpose = 'school') = (school_id IS NOT NULL)` [name: 'ck_stripe_account_school']
+    `publishable_key ~ CASE WHEN livemode THEN '^pk_live_[A-Za-z0-9]+$' ELSE '^pk_test_[A-Za-z0-9]+$' END` [name: 'ck_stripe_account_pk_mode']
+    `status <> 'active' OR (verified_at IS NOT NULL AND pk_verified_at IS NOT NULL)` [name: 'ck_stripe_account_active_verified']
+  }
+  Note: 'Tenant ↔ Stripe account registry (ADR-07 b, FR-15).'
+}
+
+Table stripe_customer {
+  id uuid [pk, default: `uuidv7()`]
+  stripe_account_ref uuid [not null]
+  school_id uuid
+  app_user_id uuid [note: 'NULL only for unmatched external (WordPress) customers']
+  stripe_customer_id varchar(255) [note: 'NULL until the create call returns']
+  origin varchar(16) [not null]
+  idempotency_key varchar(255) [unique]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  indexes {
+    (stripe_account_ref, app_user_id) [unique, name: 'uq_stripe_customer_user', note: 'E-5 / STR-12 / STR-30']
+    (stripe_account_ref, stripe_customer_id) [unique, name: 'uq_stripe_customer_id']
+    (id, stripe_account_ref) [unique, name: 'uq_stripe_customer_id_account', note: 'target of (stripe_customer_ref, stripe_account_ref)']
+    app_user_id [name: 'ix_stripe_customer_app_user']
+    (stripe_account_ref, school_id) [name: 'ix_stripe_customer_account_school']
+  }
+  checks {
+    `origin IN ('app','external')` [name: 'ck_stripe_customer_origin']
+    `origin = 'external' OR app_user_id IS NOT NULL` [name: 'ck_stripe_customer_user']
+  }
+}
+
+Table payment_attempt {
+  id uuid [pk, default: `uuidv7()`]
+  stripe_account_ref uuid [not null]
+  school_id uuid [note: 'Set iff kind is a book-fee kind or setup for a school application']
+  kind attempt_kind [not null]
+  book_fee_id uuid
+  donation_schedule_item_id uuid
+  donation_schedule_id uuid [note: 'setup for a scheduled donation (U-3)']
+  product_id uuid [note: 'donation / membership checkout']
+  student_application_id uuid [note: 'setup for a school application (U-5)']
+  payer_app_user_id uuid [not null]
+  stripe_customer_ref uuid
+  status attempt_status [not null, default: 'pending']
+  amount_minor bigint
+  currency char(3)
+  amount_received_minor bigint [not null, default: 0]
+  amount_refunded_minor bigint [not null, default: 0]
+  idempotency_key varchar(255) [not null, unique, note: 'sbl:{env}:{op}:{id}:{gen} (03 §5)']
+  key_generation smallint [not null, default: 0]
+  stripe_request jsonb [not null, note: 'Frozen request parameters, resent unchanged; ids only, no PII']
+  stripe_checkout_session_id varchar(255)
+  stripe_payment_intent_id varchar(255)
+  stripe_setup_intent_id varchar(255)
+  stripe_charge_id varchar(255)
+  stripe_payment_method_id varchar(255)
+  last_error_code varchar(64)
+  last_decline_code varchar(64)
+  needs_review boolean [not null, default: false]
+  review_reason varchar(64)
+  last_synced_at timestamptz
+  correlation_id varchar(64)
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  indexes {
+    (stripe_account_ref, stripe_checkout_session_id) [unique, name: 'uq_attempt_cs']
+    (stripe_account_ref, stripe_payment_intent_id) [unique, name: 'uq_attempt_pi']
+    (stripe_account_ref, stripe_setup_intent_id) [unique, name: 'uq_attempt_seti']
+    (stripe_account_ref, stripe_charge_id) [name: 'ix_attempt_charge']
+    (id, stripe_account_ref) [unique, name: 'uq_attempt_id_account']
+    book_fee_id [name: 'uq_attempt_live_book_fee', note: 'UNIQUE partial WHERE status IN (pending, open, requires_action, processing, succeeded) – a paid fee cannot be charged again (STR-22)']
+    donation_schedule_item_id [name: 'uq_attempt_live_schedule_item', note: 'UNIQUE partial WHERE status IN (pending, open, requires_action, processing, succeeded) – one charge per date (STR-10)']
+    (product_id, payer_app_user_id) [name: 'uq_attempt_live_product', note: 'UNIQUE partial WHERE status IN (pending, open, requires_action, processing) – double submit; a new request reuses or expires the open session (03 superseded)']
+    student_application_id [name: 'ix_attempt_application']
+    book_fee_id [name: 'ix_attempt_book_fee']
+    donation_schedule_item_id [name: 'ix_attempt_schedule_item']
+    product_id [name: 'ix_attempt_product']
+    donation_schedule_id [name: 'ix_attempt_schedule']
+    (payer_app_user_id, created_at) [name: 'ix_attempt_payer', note: 'GET /v1/payments, receipts']
+    stripe_customer_ref [name: 'ix_attempt_customer']
+    (status, updated_at) [name: 'ix_attempt_status', note: 'reconciliation R-2/R-6']
+    (stripe_account_ref, school_id) [name: 'ix_attempt_account_school']
+  }
+  checks {
+    `num_nonnulls(book_fee_id, donation_schedule_item_id, donation_schedule_id, product_id, student_application_id) = 1` [name: 'ck_attempt_one_subject']
+    `kind NOT IN ('book_fee_offsession','book_fee_checkout') OR (book_fee_id IS NOT NULL AND school_id IS NOT NULL)` [name: 'ck_attempt_book_fee']
+    `kind <> 'scheduled_donation' OR donation_schedule_item_id IS NOT NULL` [name: 'ck_attempt_schedule_item']
+    `kind NOT IN ('donation','donation_subscription','membership_subscription') OR (product_id IS NOT NULL AND school_id IS NULL)` [name: 'ck_attempt_product']
+    `kind <> 'setup' OR student_application_id IS NOT NULL OR donation_schedule_id IS NOT NULL` [name: 'ck_attempt_setup_subject']
+    `(student_application_id IS NULL) OR (school_id IS NOT NULL)` [name: 'ck_attempt_application_school']
+    `(kind = 'setup') = (amount_minor IS NULL)` [name: 'ck_attempt_amount_setup']
+    `amount_minor IS NULL OR (amount_minor > 0 AND currency = 'cad')` [name: 'ck_attempt_amount']
+    `amount_received_minor >= 0 AND amount_refunded_minor >= 0 AND amount_refunded_minor <= amount_received_minor` [name: 'ck_attempt_counters']
+  }
+  Note: 'One Stripe money/setup interaction. Subject = exactly one typed FK (replaces the polymorphic subject_type/subject_id of the 03 fragment).'
+}
+
+Table stripe_subscription {
+  id uuid [pk, default: `uuidv7()`]
+  stripe_account_ref uuid [not null]
+  school_id uuid [note: 'Set iff kind = tuition']
+  kind subscription_kind [not null]
+  stripe_customer_ref uuid [not null]
+  enrollment_id uuid [note: 'tuition']
+  product_id uuid [note: 'donation / membership']
+  origin varchar(16) [not null, note: 'app or external (WordPress form, C-1)']
+  status subscription_status [not null]
+  stripe_status varchar(32) [note: 'raw Stripe status as last fetched']
+  stripe_subscription_id varchar(255) [note: 'NULL while scheduled or creating']
+  amount_minor bigint [note: 'per interval, before discounts']
+  currency char(3)
+  billing_interval billing_interval
+  applied_discount_id uuid [note: 'tuition: discount in force (FR-10)']
+  discount_percent smallint [not null, default: 0]
+  stripe_coupon_id varchar(255)
+  start_on date [note: 'deferred tuition start (replaces pending_subscription)']
+  current_period_end timestamptz
+  cancel_at_period_end boolean [not null, default: false]
+  canceled_at timestamptz
+  ended_at timestamptz
+  latest_invoice_id varchar(255)
+  last_paid_at timestamptz
+  idempotency_key varchar(255) [unique]
+  created_from_attempt_id uuid
+  last_synced_at timestamptz
+  correlation_id varchar(64)
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  indexes {
+    (stripe_account_ref, stripe_subscription_id) [unique, name: 'uq_subscription_stripe_id']
+    (id, stripe_account_ref) [unique, name: 'uq_subscription_id_account']
+    enrollment_id [name: 'uq_subscription_live_enrollment', note: 'UNIQUE partial WHERE status NOT IN (canceled, incomplete_expired) – STR-9']
+    stripe_customer_ref [name: 'uq_subscription_live_membership', note: 'UNIQUE partial WHERE kind = membership AND status NOT IN (canceled, incomplete_expired)']
+    (status, start_on) [name: 'ix_subscription_scheduled', note: 'partial WHERE status = scheduled – tuition scanner']
+    (school_id, status) [name: 'ix_subscription_school_status', note: 'payment-statuses, pending-subscriptions']
+    product_id [name: 'ix_subscription_product']
+    enrollment_id [name: 'ix_subscription_enrollment']
+    stripe_customer_ref [name: 'ix_subscription_customer']
+    applied_discount_id [name: 'ix_subscription_discount']
+    created_from_attempt_id [name: 'ix_subscription_attempt']
+    (stripe_account_ref, school_id) [name: 'ix_subscription_account_school']
+  }
+  checks {
+    `(kind = 'tuition') = (enrollment_id IS NOT NULL)` [name: 'ck_subscription_tuition_enrollment']
+    `(kind = 'tuition') = (school_id IS NOT NULL)` [name: 'ck_subscription_tuition_school']
+    `kind = 'tuition' OR applied_discount_id IS NULL` [name: 'ck_subscription_discount_tuition']
+    `kind = 'tuition' OR product_id IS NOT NULL OR origin = 'external'` [name: 'ck_subscription_product']
+    `origin IN ('app','external')` [name: 'ck_subscription_origin']
+    `status IN ('scheduled','creating','canceled') OR stripe_subscription_id IS NOT NULL` [name: 'ck_subscription_stripe_id']
+    `status <> 'scheduled' OR start_on IS NOT NULL` [name: 'ck_subscription_start_on']
+    `discount_percent BETWEEN 0 AND 100` [name: 'ck_subscription_discount']
+    `amount_minor IS NULL OR (amount_minor >= 0 AND currency = 'cad')` [name: 'ck_subscription_amount']
+  }
+  Note: 'Replaces RDS subscription + pending_subscription and DynamoDB subscriptions (one mirror for all purposes).'
+}
+
+Table refund {
+  id uuid [pk, default: `uuidv7()`]
+  stripe_account_ref uuid [not null]
+  school_id uuid
+  stripe_refund_id varchar(255) [not null]
+  stripe_charge_id varchar(255) [not null]
+  payment_attempt_id uuid [note: 'NULL when the charge belongs to a subscription invoice']
+  stripe_subscription_ref uuid
+  amount_minor bigint [not null]
+  currency char(3) [not null]
+  status refund_status [not null]
+  reason varchar(64)
+  failure_reason varchar(64)
+  stripe_created_at timestamptz [not null]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  indexes {
+    (stripe_account_ref, stripe_refund_id) [unique, name: 'uq_refund_stripe_id']
+    (stripe_account_ref, stripe_charge_id) [name: 'ix_refund_charge']
+    payment_attempt_id [name: 'ix_refund_attempt']
+    stripe_subscription_ref [name: 'ix_refund_subscription']
+    (stripe_account_ref, school_id) [name: 'ix_refund_account_school']
+  }
+  checks {
+    `amount_minor > 0 AND currency = 'cad'` [name: 'ck_refund_amount']
+  }
+  Note: 'Mirror only; refunds are created in the Dashboard (STR-21).'
+}
+
+Table dispute {
+  id uuid [pk, default: `uuidv7()`]
+  stripe_account_ref uuid [not null]
+  school_id uuid
+  stripe_dispute_id varchar(255) [not null]
+  stripe_charge_id varchar(255) [not null]
+  payment_attempt_id uuid
+  stripe_subscription_ref uuid
+  amount_minor bigint [not null]
+  currency char(3) [not null]
+  status dispute_status [not null]
+  stripe_status_raw varchar(32) [note: 'kept when Stripe adds a status']
+  reason varchar(64)
+  evidence_due_by timestamptz
+  closed_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  indexes {
+    (stripe_account_ref, stripe_dispute_id) [unique, name: 'uq_dispute_stripe_id']
+    payment_attempt_id [name: 'ix_dispute_attempt']
+    stripe_subscription_ref [name: 'ix_dispute_subscription']
+    (stripe_account_ref, school_id) [name: 'ix_dispute_account_school']
+  }
+  checks {
+    `amount_minor > 0 AND currency = 'cad'` [name: 'ck_dispute_amount']
+  }
+}
+
+Table stripe_event {
+  id varchar(255) [pk, note: 'Stripe evt_ id = the dedup key (STR-6)']
+  stripe_account_ref uuid [note: 'NULL when rejected as unknown account or bad context']
+  context varchar(255) [note: 'raw context as received']
+  livemode boolean [not null]
+  type varchar(255) [not null]
+  related_object_type varchar(255)
+  related_object_id varchar(255)
+  source varchar(16) [not null]
+  status stripe_event_status [not null, default: 'received']
+  attempts smallint [not null, default: 0]
+  last_error varchar(255)
+  notification jsonb [not null, note: 'raw thin notification: ids only, no PII']
+  correlation_id varchar(64)
+  received_at timestamptz [not null, default: `now()`]
+  processed_at timestamptz
+  indexes {
+    (stripe_account_ref, related_object_id) [name: 'ix_stripe_event_object']
+    (status, received_at) [name: 'ix_stripe_event_status', note: 'sweeper (received > 2 min) and /admin/stripe-events']
+  }
+  checks {
+    `source IN ('webhook','reconcile','replay')` [name: 'ck_stripe_event_source']
+    `status::text LIKE 'rejected_%' OR stripe_account_ref IS NOT NULL` [name: 'ck_stripe_event_account']
+  }
+  Note: 'Kept 13 months, then purged by jobs (outbox.source_event_id is SET NULL).'
+}
+
+Table outbox {
+  id uuid [pk, default: `uuidv7()`, note: 'Also the operation id returned by 202 responses (02 C-10)']
+  stripe_account_ref uuid [note: 'NULL for effects that need no Stripe account']
+  school_id uuid
+  kind varchar(16) [not null]
+  op varchar(32) [not null, note: 'e.g. pi_create, sub_create, price_create, enrol_activate, receipt_issue, account_verify, placement']
+  dedupe_key varchar(255) [not null, unique]
+  group_key varchar(128) [not null, note: 'SQS FIFO MessageGroupId']
+  aggregate_type varchar(32) [not null, note: 'Locator for the operation view resource_url; not a FK (see 05 §4)']
+  aggregate_id uuid [not null]
+  payload jsonb [not null, note: 'Frozen parameters, ids only']
+  idempotency_key varchar(255) [unique, note: 'stripe_call only']
+  key_generation smallint [not null, default: 0]
+  status outbox_status [not null, default: 'pending']
+  attempts smallint [not null, default: 0]
+  next_attempt_at timestamptz
+  last_error varchar(255)
+  problem jsonb [note: 'RFC 9457 body for a failed operation (no Stripe text)']
+  result_stripe_id varchar(255)
+  source_event_id varchar(255)
+  created_by uuid [note: 'Requesting user; NULL for system effects']
+  correlation_id varchar(64)
+  created_at timestamptz [not null, default: `now()`]
+  enqueued_at timestamptz [note: 'last SQS SendMessage; sweeper re-enqueues pending rows older than 2 min']
+  done_at timestamptz
+  indexes {
+    (status, next_attempt_at) [name: 'ix_outbox_due', note: 'partial WHERE status IN (pending, sending)']
+    (aggregate_type, aggregate_id) [name: 'ix_outbox_aggregate']
+    (created_by, created_at) [name: 'ix_outbox_creator']
+    source_event_id [name: 'ix_outbox_source_event']
+    (stripe_account_ref, status) [name: 'ix_outbox_account_status', note: 'pause/unpause on account status change']
+    (stripe_account_ref, school_id) [name: 'ix_outbox_account_school']
+  }
+  checks {
+    `kind IN ('stripe_call','domain')` [name: 'ck_outbox_kind']
+    `(kind = 'stripe_call') = (idempotency_key IS NOT NULL AND stripe_account_ref IS NOT NULL)` [name: 'ck_outbox_stripe_call']
+    `(status = 'done') = (done_at IS NOT NULL)` [name: 'ck_outbox_done']
+  }
+  Note: 'Stripe writes and domain effects (ADR-11). Emails are notification rows (04 N-1), not outbox rows. View `operation` (id, status mapped to queued/running/succeeded/failed, resource_url, problem) is defined over this table.'
+}
+
+Table reconciliation_finding {
+  id uuid [pk, default: `uuidv7()`]
+  run_date date [not null]
+  stripe_account_ref uuid [not null]
+  check_code varchar(8) [not null, note: 'R-1 … R-9 (03 §9)']
+  object_type varchar(32)
+  stripe_object_id varchar(255)
+  local_ref varchar(64)
+  action varchar(16) [not null]
+  detail jsonb [note: 'no PII']
+  created_at timestamptz [not null, default: `now()`]
+  resolved_at timestamptz
+  resolved_by uuid
+  indexes {
+    (stripe_account_ref, run_date) [name: 'ix_finding_account_run']
+    resolved_at [name: 'ix_finding_open', note: 'partial WHERE resolved_at IS NULL']
+  }
+  checks {
+    `action IN ('auto_fixed','alerted')` [name: 'ck_finding_action']
+  }
+}
+
+// =====================================================================================
+// org (donations, membership, catalogue)
+// =====================================================================================
+Table category {
+  id uuid [pk, default: `uuidv7()`]
+  name varchar(100) [not null]
+  banner_media_id uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  Note: 'UNIQUE expression index uq_category_name ON (lower(name)). Product count = query (DM-21).'
+}
+
+Table partner {
+  id uuid [pk, default: `uuidv7()`]
+  name varchar(200) [not null]
+  website_url varchar(500)
+  logo_media_id uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+}
+
+Table product {
+  id uuid [pk, default: `uuidv7()`]
+  type product_type [not null]
+  name varchar(200) [not null]
+  description varchar(1000)
+  long_description text
+  banner_media_id uuid
+  category_id uuid
+  featured boolean [not null, default: false]
+  visibility audience [not null, default: 'public']
+  status product_status [not null, default: 'draft']
+  stripe_account_ref uuid [note: 'NULL for partner products; donations / membership account otherwise']
+  stripe_product_id varchar(255)
+  stripe_price_id varchar(255) [note: 'Fixed price; flexible products use price_data at checkout']
+  price_mode price_mode [not null]
+  price_minor bigint [note: 'fixed price']
+  min_amount_minor bigint [note: 'flexible lower bound (API-6/API-8)']
+  max_amount_minor bigint
+  currency char(3)
+  billing_interval billing_interval [not null, default: 'one_time']
+  goal_minor bigint
+  close_on_goal boolean [not null, default: false]
+  stripe_sync_status stripe_sync_status [not null, default: 'pending']
+  created_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  indexes {
+    (stripe_account_ref, stripe_product_id) [unique, name: 'uq_product_stripe_id']
+    (id, stripe_account_ref) [unique, name: 'uq_product_id_account']
+    type [name: 'uq_product_active_membership', note: 'UNIQUE partial WHERE type = membership AND status = active']
+    (status, type, created_at) [name: 'ix_product_list']
+    category_id [name: 'ix_product_category']
+  }
+  checks {
+    `(type = 'partner') = (stripe_account_ref IS NULL)` [name: 'ck_product_stripe_account']
+    `type = 'partner' OR currency = 'cad'` [name: 'ck_product_currency']
+    `price_mode <> 'fixed' OR type = 'partner' OR price_minor > 0` [name: 'ck_product_fixed_price']
+    `price_mode <> 'flexible' OR (min_amount_minor > 0 AND max_amount_minor >= min_amount_minor)` [name: 'ck_product_flexible_bounds']
+    `type <> 'membership' OR (price_mode = 'fixed' AND billing_interval <> 'one_time')` [name: 'ck_product_membership']
+    `goal_minor IS NULL OR goal_minor > 0` [name: 'ck_product_goal']
+  }
+  Note: 'Donation, membership and partner products (3 shapes of the old products table). Totals raised / donor count = view product_donation_stats over succeeded attempts minus refunds (DM-13).'
+}
+
+Table product_partner {
+  product_id uuid [not null]
+  partner_id uuid [not null]
+  indexes {
+    (product_id, partner_id) [pk]
+    partner_id [name: 'ix_product_partner_partner']
+  }
+}
+
+Table membership_application {
+  id uuid [pk, default: `uuidv7()`]
+  app_user_id uuid [not null]
+  membership_type membership_type [not null]
+  status membership_application_status [not null, default: 'submitted']
+  reference_answers jsonb [not null, default: '[]', note: 'Form answers kept as submitted; never queried (legacy reference1/2)']
+  dependant_answers jsonb [not null, default: '[]', note: 'Form answers as submitted; children are student rows (NFR-15)']
+  decision_reason varchar(1000)
+  submitted_at timestamptz [not null, default: `now()`]
+  decided_at timestamptz
+  decided_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  indexes {
+    app_user_id [name: 'uq_membership_application_open', note: 'UNIQUE partial WHERE status IN (submitted, pending_review, pending_payment)']
+    (app_user_id, submitted_at) [name: 'ix_membership_application_user']
+    (status, submitted_at) [name: 'ix_membership_application_status']
+  }
+  checks {
+    `jsonb_typeof(reference_answers) = 'array' AND jsonb_typeof(dependant_answers) = 'array'` [name: 'ck_membership_application_json']
+  }
+  Note: 'Status changes create a notification row (replaces the DynamoDB stream).'
+}
+
+Table membership {
+  id uuid [pk, default: `uuidv7()`]
+  app_user_id uuid [not null, note: 'UNIQUE partial uq_membership_current WHERE status <> ended; a re-joining member gets a new row']
+  membership_code varchar(32) [not null, unique, note: 'SBLL<NAME><YY><n>; n from sequence membership_number_seq (DM-7). Legacy codes kept']
+  membership_type membership_type [not null]
+  status membership_status [not null]
+  stripe_subscription_ref uuid [unique, note: 'Current subscription; NULL for legacy manual memberships']
+  source_application_id uuid
+  started_on date [not null]
+  ends_on date
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  indexes {
+    (status, ends_on) [name: 'ix_membership_status']
+    app_user_id [name: 'ix_membership_user']
+    source_application_id [name: 'ix_membership_application']
+  }
+  checks {
+    `membership_code ~ '^SBLL[A-Z]{2,}[0-9]{2}[0-9]{5,}$'` [name: 'ck_membership_code']
+    `ends_on IS NULL OR ends_on >= started_on` [name: 'ck_membership_dates']
+  }
+  Note: 'Membership state, set only by Stripe-event handlers (API-4). Replaces users.membership_*.'
+}
+
+Table subscription_cancellation_request {
+  id uuid [pk, default: `uuidv7()`]
+  app_user_id uuid [not null]
+  stripe_subscription_ref uuid [not null]
+  status request_status [not null, default: 'pending']
+  reason varchar(1000)
+  decision_reason varchar(1000)
+  requested_at timestamptz [not null, default: `now()`]
+  decided_at timestamptz
+  decided_by uuid
+  version int [not null, default: 0]
+  indexes {
+    stripe_subscription_ref [name: 'uq_sub_cancellation_pending', note: 'UNIQUE partial WHERE status = pending']
+    (app_user_id, requested_at) [name: 'ix_sub_cancellation_user']
+    (status, requested_at) [name: 'ix_sub_cancellation_status']
+    stripe_subscription_ref [name: 'ix_sub_cancellation_subscription']
+  }
+  checks {
+    `(status = 'pending') = (decided_at IS NULL)` [name: 'ck_sub_cancellation_decided']
+  }
+  Note: 'Membership (and legacy donation) cancellation by approval (FR-7); API resource membership-cancellation-requests.'
+}
+
+Table donation_schedule {
+  id uuid [pk, default: `uuidv7()`]
+  app_user_id uuid [not null]
+  stripe_account_ref uuid [not null, note: 'donations account']
+  stripe_customer_ref uuid [not null]
+  stripe_payment_method_id varchar(255) [not null]
+  amount_minor bigint [not null]
+  currency char(3) [not null]
+  status schedule_status [not null, default: 'active']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  indexes {
+    (app_user_id, created_at) [name: 'ix_donation_schedule_user']
+    stripe_customer_ref [name: 'ix_donation_schedule_customer']
+    stripe_account_ref [name: 'ix_donation_schedule_account']
+  }
+  checks {
+    `amount_minor > 0 AND currency = 'cad'` [name: 'ck_donation_schedule_amount']
+  }
+}
+
+Table donation_schedule_item {
+  id uuid [pk, default: `uuidv7()`]
+  donation_schedule_id uuid [not null]
+  due_on date [not null, note: 'America/Toronto day']
+  status schedule_item_status [not null, default: 'pending']
+  processed_at timestamptz
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  indexes {
+    (donation_schedule_id, due_on) [unique, name: 'uq_schedule_item_day']
+    due_on [name: 'ix_schedule_item_due', note: 'partial WHERE status = pending – daily job']
+  }
+  Note: 'Replaces the embedded donations list (DM-12). The charge itself is payment_attempt kind scheduled_donation.'
+}
+
+Table tax_receipt {
+  id uuid [pk, default: `uuidv7()`]
+  receipt_number varchar(32) [not null, unique, note: 'SBLL-YYYY-[AGG-]NNNNNN from receipt_counter; legacy numbers kept']
+  type receipt_type [not null]
+  tax_year smallint [not null]
+  app_user_id uuid [not null]
+  stripe_account_ref uuid [not null, note: 'donations account']
+  payment_attempt_id uuid [note: 'individual receipt for a one-off or scheduled donation']
+  stripe_invoice_id varchar(255) [note: 'individual receipt for a recurring-donation invoice']
+  amount_minor bigint [not null]
+  currency char(3) [not null]
+  donation_count smallint [not null, default: 1]
+  donor_name varchar(200) [not null, note: 'Legal snapshot at issue time (CRA); not refreshed']
+  donor_address varchar(500) [not null, note: 'Legal snapshot at issue time (CRA)']
+  status receipt_status [not null, default: 'issued']
+  replaces_receipt_id uuid
+  pdf_media_id uuid
+  issued_at timestamptz [not null, default: `now()`]
+  voided_at timestamptz
+  indexes {
+    payment_attempt_id [name: 'uq_receipt_attempt', note: 'UNIQUE partial WHERE status = issued: one live receipt per payment (DM-14); void + replacement allowed (03 F-17)']
+    (stripe_account_ref, stripe_invoice_id) [name: 'uq_receipt_invoice', note: 'UNIQUE partial WHERE status = issued']
+    (id, type, app_user_id, tax_year) [unique, name: 'uq_receipt_aggregate_key', note: 'target of tax_receipt_aggregate_item']
+    (app_user_id, tax_year) [name: 'ix_receipt_user_year']
+    payment_attempt_id [name: 'ix_receipt_attempt']
+    (stripe_account_ref, stripe_invoice_id) [name: 'ix_receipt_account_invoice']
+    (app_user_id, tax_year, type) [name: 'uq_receipt_aggregate_issued', note: 'UNIQUE partial WHERE type = aggregate AND status = issued']
+    replaces_receipt_id [name: 'ix_receipt_replaces']
+  }
+  checks {
+    `amount_minor > 0 AND currency = 'cad'` [name: 'ck_receipt_amount']
+    `type = 'aggregate' OR num_nonnulls(payment_attempt_id, stripe_invoice_id) = 1` [name: 'ck_receipt_source']
+    `type = 'individual' OR (payment_attempt_id IS NULL AND stripe_invoice_id IS NULL)` [name: 'ck_receipt_aggregate_source']
+    `(status = 'voided') = (voided_at IS NOT NULL)` [name: 'ck_receipt_voided']
+  }
+  Note: 'App-created donations only (Q-3). Immutable except voiding.'
+}
+
+Table tax_receipt_aggregate_item {
+  aggregate_receipt_id uuid [not null]
+  receipt_id uuid [not null]
+  app_user_id uuid [not null, note: 'same donor on both sides (composite FKs)']
+  tax_year smallint [not null]
+  aggregate_type receipt_type [not null, default: 'aggregate']
+  item_type receipt_type [not null, default: 'individual']
+  indexes {
+    (aggregate_receipt_id, receipt_id) [pk]
+    receipt_id [name: 'ix_aggregate_item_receipt']
+  }
+  checks {
+    `aggregate_type = 'aggregate' AND item_type = 'individual'` [name: 'ck_aggregate_item_types']
+  }
+  Note: 'Which individual receipts a yearly aggregate covers.'
+}
+
+Table receipt_counter {
+  tax_year smallint [pk]
+  last_number int [not null, default: 0]
+  Note: 'Gap-free receipt numbering per year: UPDATE … RETURNING under the row lock.'
+}
+
+// =====================================================================================
+// content (community, below the line)
+// =====================================================================================
+Table announcement {
+  id uuid [pk, default: `uuidv7()`]
+  title varchar(200) [not null]
+  body text [not null]
+  audience audience [not null]
+  status announcement_status [not null, default: 'draft']
+  publish_at timestamptz
+  expires_at timestamptz
+  created_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  indexes {
+    (status, publish_at) [name: 'ix_announcement_visible']
+  }
+  checks {
+    `status <> 'published' OR publish_at IS NOT NULL` [name: 'ck_announcement_publish_at']
+    `expires_at IS NULL OR publish_at IS NULL OR expires_at > publish_at` [name: 'ck_announcement_expiry']
+  }
+}
+
+Table reference_person {
+  id uuid [pk, default: `uuidv7()`]
+  first_name varchar(100) [not null]
+  last_name varchar(100) [not null]
+  title varchar(200)
+  photo_media_id uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  Note: 'API resource /v1/references (legacy DynamoDB references).'
+}
+
+Table poll {
+  id uuid [pk, default: `uuidv7()`]
+  title varchar(200) [not null]
+  description text
+  audience audience [not null, note: 'legacy poll_type member_only → members']
+  status poll_status [not null, default: 'draft']
+  opens_at timestamptz
+  closes_at timestamptz
+  anonymous_voting boolean [not null, default: false]
+  created_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  indexes {
+    (status, audience, created_at) [name: 'ix_poll_list']
+    (status, opens_at) [name: 'ix_poll_due_open']
+    (status, closes_at) [name: 'ix_poll_due_close']
+  }
+  checks {
+    `closes_at IS NULL OR opens_at IS NULL OR closes_at > opens_at` [name: 'ck_poll_window']
+  }
+}
+
+Table poll_option {
+  id uuid [pk, default: `uuidv7()`]
+  poll_id uuid [not null]
+  position smallint [not null]
+  label varchar(200) [not null]
+  indexes {
+    (poll_id, position) [unique, name: 'uq_poll_option_position']
+    (id, poll_id) [unique, name: 'uq_poll_option_id_poll']
+  }
+}
+
+Table poll_vote {
+  poll_id uuid [not null]
+  app_user_id uuid [not null]
+  poll_option_id uuid [not null]
+  voted_at timestamptz [not null, default: `now()`]
+  indexes {
+    (poll_id, app_user_id) [pk, note: 'one vote per user per poll']
+    (app_user_id, voted_at) [name: 'ix_poll_vote_user']
+    (poll_option_id, poll_id) [name: 'ix_poll_vote_option']
+  }
+  Note: 'Counts = GROUP BY poll_option_id (DM-12). No user snapshot (DM-30).'
+}
+
+Table ramadan_config {
+  hijri_year smallint [pk]
+  start_date date [not null]
+  end_date date [not null]
+  enabled boolean [not null, default: true]
+  updated_at timestamptz [not null, default: `now()`]
+  version int [not null, default: 0]
+  checks {
+    `end_date > start_date` [name: 'ck_ramadan_dates']
+    `hijri_year BETWEEN 1400 AND 1600` [name: 'ck_ramadan_year']
+  }
+}
+
+// =====================================================================================
+// ops (API plumbing, files, notifications, audit, jobs)
+// =====================================================================================
+Table idempotency_key {
+  id uuid [pk, default: `uuidv7()`]
+  app_user_id uuid [not null]
+  method varchar(8) [not null]
+  route varchar(200) [not null, note: 'concrete request path']
+  key uuid [not null, note: 'Idempotency-Key header (02 C-9)']
+  request_hash bytea [not null, note: 'sha256 of the canonical body']
+  state idempotency_state [not null, default: 'in_flight']
+  in_flight_until timestamptz [note: 'Takeover lease for plan → call → settle commands (checkout, SetupIntent): created_at + 2 min (06 §2.3); NULL for single-transaction commands']
+  response_status smallint
+  response_body jsonb
+  created_at timestamptz [not null, default: `now()`]
+  expires_at timestamptz [not null, note: 'created_at + 24 h; jobs purge']
+  indexes {
+    (app_user_id, method, route, key) [unique, name: 'uq_idempotency_scope']
+    expires_at [name: 'ix_idempotency_expiry']
+  }
+  checks {
+    `(state = 'completed') = (response_status IS NOT NULL)` [name: 'ck_idempotency_completed']
+    `state = 'in_flight' OR in_flight_until IS NULL` [name: 'ck_idempotency_lease']
+    `response_status IS NULL OR response_status BETWEEN 200 AND 299` [name: 'ck_idempotency_2xx']
+  }
+  Note: 'Committed in the same transaction as the business row and the outbox row.'
+}
+
+Table media_object {
+  id uuid [pk, default: `uuidv7()`, note: 'Also the upload_id of POST /v1/uploads (02 C-17)']
+  purpose media_purpose [not null]
+  bucket media_bucket [not null]
+  s3_key varchar(512) [not null, unique, note: 'Server-chosen; no PII in keys']
+  content_type varchar(100) [not null]
+  size_bytes bigint
+  status media_status [not null, default: 'pending_upload']
+  uploaded_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  indexes {
+    (status, created_at) [name: 'ix_media_status', note: 'cleanup of pending_upload after 1 day']
+    uploaded_by [name: 'ix_media_uploader']
+  }
+  checks {
+    `size_bytes IS NULL OR size_bytes BETWEEN 1 AND 26214400` [name: 'ck_media_size']
+    `purpose NOT IN ('aid_document','homework','tax_receipt_pdf','student_photo') OR bucket = 'private'` [name: 'ck_media_private']
+  }
+  Note: 'Every S3 object the app references (replaces base64 photos in DynamoDB, DM-30, and raw S3 URLs).'
+}
+
+Table notification {
+  id uuid [pk, default: `uuidv7()`]
+  template varchar(64) [not null]
+  template_version smallint [not null]
+  locale varchar(8) [not null, default: 'en']
+  recipient_app_user_id uuid [note: 'NULL for staff-list recipients']
+  recipient_email varchar(320) [not null, note: 'Address at send time; PII, never logged']
+  school_id uuid
+  entity_type varchar(32) [not null, note: 'Locator, not a FK (see 05 §4)']
+  entity_id uuid [not null]
+  dedupe_key varchar(255) [not null, unique, note: 'template:entity:entity_id:entity_version (04 N-1)']
+  status notification_status [not null, default: 'queued']
+  attempts smallint [not null, default: 0]
+  ses_message_id varchar(128)
+  last_error varchar(255)
+  correlation_id varchar(64)
+  created_at timestamptz [not null, default: `now()`]
+  sent_at timestamptz
+  updated_at timestamptz [not null, default: `now()`]
+  indexes {
+    (status, created_at) [name: 'ix_notification_status', note: 'sweeper partial WHERE status = queued; admin failed list']
+    (entity_type, entity_id) [name: 'ix_notification_entity']
+    recipient_app_user_id [name: 'ix_notification_recipient']
+    school_id [name: 'ix_notification_school']
+    ses_message_id [name: 'ix_notification_ses']
+  }
+  checks {
+    `recipient_email = lower(recipient_email)` [name: 'ck_notification_email']
+  }
+}
+
+Table notification_recipient {
+  id uuid [pk, default: `uuidv7()`]
+  school_id uuid [note: 'NULL = org-level list (donations and membership accounts), 04 N-6']
+  topic varchar(64) [not null]
+  email varchar(320) [not null]
+  created_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  indexes {
+    (school_id, topic, email) [unique, name: 'uq_notification_recipient', note: 'NULLS NOT DISTINCT']
+  }
+  checks {
+    `topic IN ('application_submitted','payment_alerts')` [name: 'ck_notification_recipient_topic']
+    `topic <> 'application_submitted' OR school_id IS NOT NULL` [name: 'ck_notification_recipient_scope']
+    `email = lower(btrim(email))` [name: 'ck_notification_recipient_email']
+  }
+  Note: 'Staff recipients per school and topic (FR-13, Q-24): school lists via …/schools/{id}/settings, org-level lists (school_id NULL) via /admin/notification-recipients/{topic} (02 §3).'
+}
+
+Table email_suppression {
+  email varchar(320) [pk]
+  reason varchar(16) [not null]
+  soft_bounce_count smallint [not null, default: 0]
+  first_seen_at timestamptz [not null, default: `now()`]
+  last_seen_at timestamptz [not null, default: `now()`]
+  checks {
+    `reason IN ('hard_bounce','complaint','soft_bounce')` [name: 'ck_suppression_reason']
+    `email = lower(email)` [name: 'ck_suppression_email']
+  }
+}
+
+Table audit_event {
+  id uuid [pk, default: `uuidv7()`]
+  occurred_at timestamptz [not null, default: `now()`]
+  actor_type actor_type [not null]
+  actor_app_user_id uuid [note: 'No FK on purpose: the trail must outlive anonymisation and deletes']
+  school_id uuid
+  action varchar(64) [not null, note: '04 §2.5 action list']
+  entity_type varchar(32) [not null]
+  entity_id varchar(255) [not null, note: 'uuid or Stripe id']
+  stripe_account_ref uuid
+  changed_fields jsonb [note: 'ids, enums and old → new status only; never free text or PII']
+  correlation_id varchar(64)
+  indexes {
+    occurred_at [name: 'ix_audit_time']
+    (entity_type, entity_id, occurred_at) [name: 'ix_audit_entity']
+    (school_id, occurred_at) [name: 'ix_audit_school']
+    (actor_app_user_id, occurred_at) [name: 'ix_audit_actor']
+  }
+  Note: 'Append-only: runtime roles have INSERT + SELECT only (04 O-7, NFR-24). Kept indefinitely (04 OQ-O5).'
+}
+
+Table job_run {
+  job varchar(64) [not null]
+  run_date date [not null, note: 'America/Toronto day']
+  status varchar(16) [not null]
+  started_at timestamptz [not null, default: `now()`]
+  finished_at timestamptz
+  detail jsonb
+  indexes {
+    (job, run_date) [pk, note: 'a daily job runs once per day (01 Requests)']
+  }
+  checks {
+    `status IN ('running','succeeded','failed')` [name: 'ck_job_run_status']
+  }
+}
+
+// =====================================================================================
+// Relationships. Default action = RESTRICT; CASCADE / SET NULL stated explicitly.
+// =====================================================================================
+
+// ---- identity
+Ref: app_user.avatar_media_id > media_object.id [delete: set null]
+Ref: role.created_by > app_user.id [delete: restrict]
+Ref: role_permission.role_id > role.id [delete: cascade]
+Ref: role_assignment.app_user_id > app_user.id [delete: restrict]
+Ref: role_assignment.role_id > role.id [delete: restrict]
+Ref: role_assignment.school_id > school.id [delete: restrict]
+Ref: role_assignment.granted_by > app_user.id [delete: restrict]
+Ref: parent.app_user_id > app_user.id [delete: restrict]
+Ref: parent.spouse_parent_id > parent.id [delete: set null]
+Ref: student.photo_media_id > media_object.id [delete: set null]
+Ref: student_guardian.student_id > student.id [delete: cascade]
+Ref: student_guardian.parent_id > parent.id [delete: restrict]
+Ref: teacher.school_id > school.id [delete: restrict]
+Ref: teacher.app_user_id > app_user.id [delete: restrict]
+
+// ---- school
+Ref: school.created_by > app_user.id [delete: restrict]
+Ref: program.school_id > school.id [delete: restrict]
+Ref fk_program_stripe_account: program.(stripe_account_ref, school_id) > stripe_account.(id, school_id) [delete: restrict]
+Ref fk_term_program: academic_term.(program_id, school_id) > program.(id, school_id) [delete: cascade]
+Ref: academic_term.school_id > school.id [delete: restrict]
+Ref: schedule.school_id > school.id [delete: restrict]
+Ref fk_classroom_program: classroom.(program_id, school_id) > program.(id, school_id) [delete: restrict]
+Ref fk_classroom_schedule: classroom.(schedule_id, school_id) > schedule.(id, school_id) [delete: restrict]
+Ref fk_classroom_teacher: classroom.(teacher_id, school_id) > teacher.(id, school_id) [delete: restrict]
+Ref fk_classroom_substitute: classroom.(substitute_teacher_id, school_id) > teacher.(id, school_id) [delete: restrict]
+Ref: discount.school_id > school.id [delete: restrict]
+Ref: discount.created_by > app_user.id [delete: restrict]
+Ref fk_program_discount_program: program_discount.(program_id, school_id) > program.(id, school_id) [delete: cascade]
+Ref fk_program_discount_discount: program_discount.(discount_id, school_id) > discount.(id, school_id) [delete: cascade]
+Ref: program_discount.attached_by > app_user.id [delete: restrict]
+
+// ---- enrolment
+Ref fk_application_program: student_application.(program_id, school_id) > program.(id, school_id) [delete: restrict]
+Ref fk_application_guardian: student_application.(student_id, parent_id) > student_guardian.(student_id, parent_id) [delete: restrict]
+Ref: student_application.student_id > student.id [delete: restrict]
+Ref: student_application.parent_id > parent.id [delete: restrict]
+Ref fk_application_aid: student_application.(financial_aid_application_id, school_id, parent_id) > financial_aid_application.(id, school_id, parent_id) [delete: restrict]
+Ref fk_application_assessor: student_application.(assessment_teacher_id, school_id) > teacher.(id, school_id) [delete: restrict]
+Ref fk_application_discount: student_application.(applied_discount_id, school_id) > discount.(id, school_id) [delete: restrict]
+Ref fk_application_stripe_account: student_application.(stripe_account_ref, school_id) > stripe_account.(id, school_id) [delete: restrict]
+Ref: student_application.decided_by > app_user.id [delete: restrict]
+Ref fk_waitlist_application: waitlist_entry.(application_id, program_id) > student_application.(id, program_id) [delete: cascade]
+Ref fk_waitlist_school: waitlist_entry.(application_id, school_id) > student_application.(id, school_id) [delete: cascade]
+Ref fk_enrollment_classroom: enrollment.(classroom_id, program_id) > classroom.(id, program_id) [delete: restrict]
+Ref fk_enrollment_program: enrollment.(program_id, school_id) > program.(id, school_id) [delete: restrict]
+Ref fk_enrollment_application: enrollment.(application_id, student_id, program_id) > student_application.(id, student_id, program_id) [delete: restrict]
+Ref: enrollment.student_id > student.id [delete: restrict]
+Ref fk_conducted_class_classroom: conducted_class.(classroom_id, school_id) > classroom.(id, school_id) [delete: restrict]
+Ref fk_conducted_class_substitute: conducted_class.(substitute_teacher_id, school_id) > teacher.(id, school_id) [delete: restrict]
+Ref: conducted_class.homework_media_id > media_object.id [delete: set null]
+Ref: conducted_class.recorded_by > app_user.id [delete: restrict]
+Ref fk_attendance_class: attendance.(conducted_class_id, school_id) > conducted_class.(id, school_id) [delete: cascade]
+Ref: attendance.student_id > student.id [delete: restrict]
+Ref: attendance.recorded_by > app_user.id [delete: restrict]
+Ref: financial_aid_application.school_id > school.id [delete: restrict]
+Ref: financial_aid_application.parent_id > parent.id [delete: restrict]
+Ref: financial_aid_application.decided_by > app_user.id [delete: restrict]
+Ref fk_aid_document_application: financial_aid_document.(financial_aid_application_id, school_id) > financial_aid_application.(id, school_id) [delete: cascade]
+Ref: financial_aid_document.media_object_id > media_object.id [delete: restrict]
+Ref: financial_aid_document.uploaded_by > app_user.id [delete: restrict]
+Ref fk_book_fee_application: book_fee.(application_id, student_id, program_id) > student_application.(id, student_id, program_id) [delete: restrict]
+Ref fk_book_fee_school: book_fee.(application_id, school_id) > student_application.(id, school_id) [delete: restrict]
+Ref: book_fee.settled_by > app_user.id [delete: restrict]
+Ref fk_cancellation_enrollment: cancellation_request.(enrollment_id, school_id) > enrollment.(id, school_id) [delete: restrict]
+Ref fk_cancellation_student: cancellation_request.(enrollment_id, student_id) > enrollment.(id, student_id) [delete: restrict]
+Ref fk_cancellation_guardian: cancellation_request.(student_id, parent_id) > student_guardian.(student_id, parent_id) [delete: restrict]
+Ref: cancellation_request.decided_by > app_user.id [delete: restrict]
+
+// ---- billing
+Ref: stripe_account.school_id > school.id [delete: restrict]
+Ref: stripe_account.created_by > app_user.id [delete: restrict]
+Ref: stripe_account.updated_by > app_user.id [delete: restrict]
+Ref: stripe_customer.stripe_account_ref > stripe_account.id [delete: restrict]
+Ref fk_stripe_customer_account_school: stripe_customer.(stripe_account_ref, school_id) > stripe_account.(id, school_id) [delete: restrict]
+Ref: stripe_customer.app_user_id > app_user.id [delete: restrict]
+Ref: payment_attempt.stripe_account_ref > stripe_account.id [delete: restrict]
+Ref fk_attempt_account_school: payment_attempt.(stripe_account_ref, school_id) > stripe_account.(id, school_id) [delete: restrict]
+Ref fk_attempt_book_fee: payment_attempt.(book_fee_id, school_id) > book_fee.(id, school_id) [delete: restrict]
+Ref fk_attempt_application: payment_attempt.(student_application_id, school_id) > student_application.(id, school_id) [delete: restrict]
+Ref: payment_attempt.donation_schedule_item_id > donation_schedule_item.id [delete: restrict]
+Ref: payment_attempt.donation_schedule_id > donation_schedule.id [delete: restrict]
+Ref fk_attempt_product: payment_attempt.(product_id, stripe_account_ref) > product.(id, stripe_account_ref) [delete: restrict]
+Ref: payment_attempt.payer_app_user_id > app_user.id [delete: restrict]
+Ref fk_attempt_customer: payment_attempt.(stripe_customer_ref, stripe_account_ref) > stripe_customer.(id, stripe_account_ref) [delete: restrict]
+Ref: stripe_subscription.stripe_account_ref > stripe_account.id [delete: restrict]
+Ref fk_subscription_account_school: stripe_subscription.(stripe_account_ref, school_id) > stripe_account.(id, school_id) [delete: restrict]
+Ref fk_subscription_customer: stripe_subscription.(stripe_customer_ref, stripe_account_ref) > stripe_customer.(id, stripe_account_ref) [delete: restrict]
+Ref fk_subscription_enrollment: stripe_subscription.(enrollment_id, school_id) > enrollment.(id, school_id) [delete: restrict]
+Ref fk_subscription_discount: stripe_subscription.(applied_discount_id, school_id) > discount.(id, school_id) [delete: restrict]
+Ref fk_subscription_product: stripe_subscription.(product_id, stripe_account_ref) > product.(id, stripe_account_ref) [delete: restrict]
+Ref fk_subscription_attempt: stripe_subscription.(created_from_attempt_id, stripe_account_ref) > payment_attempt.(id, stripe_account_ref) [delete: restrict]
+Ref: refund.stripe_account_ref > stripe_account.id [delete: restrict]
+Ref fk_refund_account_school: refund.(stripe_account_ref, school_id) > stripe_account.(id, school_id) [delete: restrict]
+Ref fk_refund_attempt: refund.(payment_attempt_id, stripe_account_ref) > payment_attempt.(id, stripe_account_ref) [delete: restrict]
+Ref fk_refund_subscription: refund.(stripe_subscription_ref, stripe_account_ref) > stripe_subscription.(id, stripe_account_ref) [delete: restrict]
+Ref: dispute.stripe_account_ref > stripe_account.id [delete: restrict]
+Ref fk_dispute_account_school: dispute.(stripe_account_ref, school_id) > stripe_account.(id, school_id) [delete: restrict]
+Ref fk_dispute_attempt: dispute.(payment_attempt_id, stripe_account_ref) > payment_attempt.(id, stripe_account_ref) [delete: restrict]
+Ref fk_dispute_subscription: dispute.(stripe_subscription_ref, stripe_account_ref) > stripe_subscription.(id, stripe_account_ref) [delete: restrict]
+Ref: stripe_event.stripe_account_ref > stripe_account.id [delete: restrict]
+Ref: outbox.stripe_account_ref > stripe_account.id [delete: restrict]
+Ref fk_outbox_account_school: outbox.(stripe_account_ref, school_id) > stripe_account.(id, school_id) [delete: restrict]
+Ref: outbox.school_id > school.id [delete: restrict]
+Ref: outbox.source_event_id > stripe_event.id [delete: set null]
+Ref: outbox.created_by > app_user.id [delete: restrict]
+Ref: reconciliation_finding.stripe_account_ref > stripe_account.id [delete: restrict]
+Ref: reconciliation_finding.resolved_by > app_user.id [delete: restrict]
+
+// ---- org
+Ref: category.banner_media_id > media_object.id [delete: set null]
+Ref: partner.logo_media_id > media_object.id [delete: set null]
+Ref: product.banner_media_id > media_object.id [delete: set null]
+Ref: product.category_id > category.id [delete: restrict]
+Ref: product.stripe_account_ref > stripe_account.id [delete: restrict]
+Ref: product.created_by > app_user.id [delete: restrict]
+Ref: product_partner.product_id > product.id [delete: cascade]
+Ref: product_partner.partner_id > partner.id [delete: restrict]
+Ref: membership_application.app_user_id > app_user.id [delete: restrict]
+Ref: membership_application.decided_by > app_user.id [delete: restrict]
+Ref: membership.app_user_id > app_user.id [delete: restrict]
+Ref: membership.stripe_subscription_ref > stripe_subscription.id [delete: restrict]
+Ref: membership.source_application_id > membership_application.id [delete: restrict]
+Ref: subscription_cancellation_request.app_user_id > app_user.id [delete: restrict]
+Ref: subscription_cancellation_request.stripe_subscription_ref > stripe_subscription.id [delete: restrict]
+Ref: subscription_cancellation_request.decided_by > app_user.id [delete: restrict]
+Ref: donation_schedule.app_user_id > app_user.id [delete: restrict]
+Ref: donation_schedule.stripe_account_ref > stripe_account.id [delete: restrict]
+Ref fk_donation_schedule_customer: donation_schedule.(stripe_customer_ref, stripe_account_ref) > stripe_customer.(id, stripe_account_ref) [delete: restrict]
+Ref: donation_schedule_item.donation_schedule_id > donation_schedule.id [delete: restrict]
+Ref: tax_receipt.app_user_id > app_user.id [delete: restrict]
+Ref: tax_receipt.stripe_account_ref > stripe_account.id [delete: restrict]
+Ref fk_receipt_attempt: tax_receipt.(payment_attempt_id, stripe_account_ref) > payment_attempt.(id, stripe_account_ref) [delete: restrict]
+Ref: tax_receipt.replaces_receipt_id > tax_receipt.id [delete: restrict]
+Ref: tax_receipt.pdf_media_id > media_object.id [delete: restrict]
+Ref: tax_receipt.tax_year > receipt_counter.tax_year [delete: restrict]
+Ref fk_aggregate_item_aggregate: tax_receipt_aggregate_item.(aggregate_receipt_id, aggregate_type, app_user_id, tax_year) > tax_receipt.(id, type, app_user_id, tax_year) [delete: restrict]
+Ref fk_aggregate_item_receipt: tax_receipt_aggregate_item.(receipt_id, item_type, app_user_id, tax_year) > tax_receipt.(id, type, app_user_id, tax_year) [delete: restrict]
+
+// ---- content
+Ref: announcement.created_by > app_user.id [delete: restrict]
+Ref: reference_person.photo_media_id > media_object.id [delete: set null]
+Ref: poll.created_by > app_user.id [delete: restrict]
+Ref: poll_option.poll_id > poll.id [delete: cascade]
+Ref: poll_vote.poll_id > poll.id [delete: cascade]
+Ref fk_poll_vote_option: poll_vote.(poll_option_id, poll_id) > poll_option.(id, poll_id) [delete: cascade]
+Ref: poll_vote.app_user_id > app_user.id [delete: restrict]
+
+// ---- ops
+Ref: idempotency_key.app_user_id > app_user.id [delete: restrict]
+Ref: media_object.uploaded_by > app_user.id [delete: restrict]
+Ref: notification.recipient_app_user_id > app_user.id [delete: restrict]
+Ref: notification.school_id > school.id [delete: restrict]
+Ref: notification_recipient.school_id > school.id [delete: cascade]
+Ref: notification_recipient.created_by > app_user.id [delete: restrict]
+
+// =====================================================================================
+// Table groups (domains)
+// =====================================================================================
+TableGroup identity [note: 'People, RBAC, guardianship'] {
+  app_user
+  role
+  role_permission
+  role_assignment
+  parent
+  student
+  student_guardian
+  teacher
+}
+
+TableGroup school [note: 'Tenant and its catalogue'] {
+  school
+  program
+  academic_term
+  schedule
+  classroom
+  discount
+  program_discount
+}
+
+TableGroup enrolment [note: 'Applications, placement, classes, aid, fees (school-owned)'] {
+  student_application
+  waitlist_entry
+  enrollment
+  conducted_class
+  attendance
+  financial_aid_application
+  financial_aid_document
+  book_fee
+  cancellation_request
+}
+
+TableGroup billing [note: 'Stripe registry, mirrors and outbox (03-stripe)'] {
+  stripe_account
+  stripe_customer
+  payment_attempt
+  stripe_subscription
+  refund
+  dispute
+  stripe_event
+  outbox
+  reconciliation_finding
+}
+
+TableGroup org [note: 'Donations, membership, catalogue (no school_id)'] {
+  category
+  partner
+  product
+  product_partner
+  membership_application
+  membership
+  subscription_cancellation_request
+  donation_schedule
+  donation_schedule_item
+  tax_receipt
+  tax_receipt_aggregate_item
+  receipt_counter
+}
+
+TableGroup content [note: 'Community content (below the line)'] {
+  announcement
+  reference_person
+  poll
+  poll_option
+  poll_vote
+  ramadan_config
+}
+
+TableGroup ops [note: 'API plumbing, files, notifications, audit, jobs'] {
+  idempotency_key
+  media_object
+  notification
+  notification_recipient
+  email_suppression
+  audit_event
+  job_run
+}
