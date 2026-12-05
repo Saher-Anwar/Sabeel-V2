@@ -71,6 +71,7 @@ services:
     image: stripe/stripe-cli:v1.56.0
     environment:
       STRIPE_API_KEY: ${STRIPE_API_KEY:-}
+      STRIPE_KEY_IS_SANDBOX: ${STRIPE_KEY_IS_SANDBOX:-}
     volumes:
       - stripe-secret:/run/stripe
     depends_on:
@@ -81,9 +82,17 @@ services:
     # event carries `context`, is open (06 OQ-B6): the real org-destination path is proved on staging.
     command:
       - |
+        # Allow-list: only test-mode keys start. An organisation key has no test_ marker in its text,
+        # so it needs STRIPE_KEY_IS_SANDBOX=yes, set by you after checking the key belongs to a sandbox.
         case "$${STRIPE_API_KEY:-}" in
           "") echo "stripe-cli: STRIPE_API_KEY is empty; put a SANDBOX key in .env (see .env.example)" >&2; exit 1 ;;
-          sk_live_*|rk_live_*) echo "stripe-cli: refusing a live key; sandbox keys only" >&2; exit 1 ;;
+          *live*) echo "stripe-cli: refusing a key that looks live; sandbox keys only" >&2; exit 1 ;;
+          sk_test_*|rk_test_*) ;;
+          sk_*|rk_*)
+            if [ "$${STRIPE_KEY_IS_SANDBOX:-}" != "yes" ]; then
+              echo "stripe-cli: not a sk_test_/rk_test_ key; for an organisation key of a SANDBOX set STRIPE_KEY_IS_SANDBOX=yes in .env" >&2; exit 1
+            fi ;;
+          *) echo "stripe-cli: STRIPE_API_KEY is not a Stripe secret or restricted key" >&2; exit 1 ;;
         esac
         stripe listen --api-key "$$STRIPE_API_KEY" --print-secret > /run/stripe/webhook_secret
         exec stripe listen --api-key "$$STRIPE_API_KEY" --forward-thin-to http://api:8000/v1/stripe/events

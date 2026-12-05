@@ -38,7 +38,9 @@ make down      # stop and delete the volumes
 * The `api` and `worker` containers mount the source, so edits reload. `GET /openapi.json` answers on
   http://127.0.0.1:8000 (the first route, `/v1/health`, arrives in M3).
 * **Stripe listener** (optional): put a key of *your personal Stripe sandbox* in `.env` as `STRIPE_API_KEY`
-  (sandbox or test keys only, never a live key), then `COMPOSE_PROFILES=stripe-cli make up`. Only the
+  (sandbox or test keys only, never a live key), then `COMPOSE_PROFILES=stripe-cli make up`. The listener
+  starts only for `sk_test_…`/`rk_test_…` keys; for an organisation key of a sandbox also set
+  `STRIPE_KEY_IS_SANDBOX=yes` in `.env` after checking in the dashboard that it is a sandbox key. Only the
   `stripe-cli` container receives the key; the app containers never do (ADR-14). It forwards thin events to the
   `api` and writes the signing secret to a volume. Whether `stripe listen` forwards organisation-level events is
   still open (06 OQ-B6).

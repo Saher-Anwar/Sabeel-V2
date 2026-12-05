@@ -26,16 +26,23 @@ RUN uv export --frozen --no-emit-project --only-group runtime --format requireme
 COPY app /build/package/app
 COPY migrations /build/package/migrations
 
+# /var/task is read-only at run time, so bytecode is compiled here, or every cold start compiles it.
+# checked-hash pycs depend on the source bytes only (no mtime), so the zip stays reproducible.
+RUN python -m compileall -q -j 1 --invalidation-mode checked-hash /build/package
+
 # A reproducible zip: sorted entries, fixed timestamps and modes, so the same inputs give the
-# same sha256 (the one artifact promoted staging -> prod, ADR-09).
+# same sha256 (the one artifact promoted staging -> prod, ADR-09). The bytecode is in the zip.
 RUN mkdir /dist && python - <<'PY'
 import os, zipfile
 root = "/build/package"
+# uv leaves a top-level bin/ (console scripts of the dependencies) and a .lock file; neither
+# belongs in a Lambda package.
+skipped = {"bin", ".lock"}
 names = sorted(
     os.path.relpath(os.path.join(d, f), root)
     for d, _, files in os.walk(root)
     for f in files
-    if not f.endswith(".pyc")
+    if os.path.relpath(os.path.join(d, f), root).split(os.sep)[0] not in skipped
 )
 with zipfile.ZipFile("/dist/sabeel-lambda.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
     for name in names:

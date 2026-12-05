@@ -68,7 +68,7 @@ def api_gateway_v2_event(path: str) -> dict[str, object]:
 
 
 def test_api_handler_answers_an_unknown_route_with_404_under_python_314(environ: SetEnv) -> None:
-    """Mangum 0.19 called ``asyncio.get_event_loop()``, which raises on 3.14 (06 B-R4)."""
+    """Old Mangum called ``asyncio.get_event_loop()``, which raises on 3.14 (06 B-R4)."""
     environ(SABEEL_ENVIRONMENT="ci", SABEEL_NOTIFICATIONS_MODE="off")
     get_settings.cache_clear()
     sys.modules.pop("app.entrypoints.api", None)
