@@ -417,18 +417,33 @@ def minified_length(policy_json: str) -> int:
     return len(json.dumps(json.loads(policy_json), separators=(",", ":")))
 
 
-_ARN_WITH_SERVICE = re.compile(r"^arn:aws:[a-z0-9-]+:")
+_ARN_WITH_SERVICE = re.compile(r"^arn:aws:([a-z0-9-]+):([^:]*):[^:]*:(.*)$")
+_IAM_RESOURCE = re.compile(
+    r"^(\*$|root$|(user|role|policy|instance-profile|group|oidc-provider|saml-provider|mfa"
+    r"|server-certificate|federated-user|sms-mfa|report|access-report|role-template)/)"
+)
+_REGIONLESS_SERVICES = frozenset(
+    {"budgets", "cloudfront", "iam", "organizations", "route53", "s3", "sts"}
+)
 
 
 def invalid_resource_arns(policy_json: str) -> list[str]:
-    """Resource and NotResource entries that IAM CreatePolicy rejects: an ARN whose service field
-    is empty or holds a wildcard. Empty means the policy passes."""
+    """Resource and NotResource entries that IAM CreatePolicy rejects (ValidatePolicy and the
+    simulator accept them): a missing or wildcard service, a region in a region-less service, or
+    an IAM resource without its type."""
     problems: list[str] = []
     for statement in json.loads(policy_json).get("Statement", []):
         for key in ("Resource", "NotResource"):
             values = statement.get(key, [])
             for arn in [values] if isinstance(values, str) else values:
-                if arn != "*" and not _ARN_WITH_SERVICE.match(arn):
+                if arn == "*":
+                    continue
+                match = _ARN_WITH_SERVICE.match(arn)
+                if (
+                    not match
+                    or (match[1] in _REGIONLESS_SERVICES and match[2])
+                    or (match[1] == "iam" and not _IAM_RESOURCE.match(match[3]))
+                ):
                     problems.append(f"{statement.get('Sid', '?')}: {arn}")
     return problems
 
@@ -469,7 +484,7 @@ def main() -> int:
         print(f"size  {name:<18} {size:>5} / {MANAGED_POLICY_LIMIT}  {status}")
         for problem in invalid_resource_arns(doc):
             failures += 1
-            print(f"FAIL  {name:<18} resource ARN without a service: {problem}")
+            print(f"FAIL  {name:<18} resource ARN that IAM rejects: {problem}")
 
     envs = sorted(policies)
     for env in envs:

@@ -24,9 +24,17 @@ locals {
     }
   }
 
-  # Services allowed by name, one ARN each (IAM rejects "arn:aws:*:"). Only M1's services fit the
-  # 6,144-character limit; later milestones extend it (backlog G-17). KMS: aliases only.
-  named_services = ["budgets", "cloudtrail", "iam", "kms", "logs", "sns"]
+  # Services allowed by name: ARN region ("" where IAM rejects any) and resource-type prefix. Only M1's
+  # services fit the 6,144-character limit; later milestones extend it (backlog G-17).
+  named_arns = {
+    budgets    = { region = "", type = "budget/" }
+    cloudtrail = { region = "*", type = "trail/" }
+    iam        = { region = "", type = "role/" }
+    kms        = { region = "*", type = "alias/" }
+    logs       = { region = "*", type = "log-group:*" }
+    sns        = { region = "*", type = "" }
+  }
+  named_services = keys(local.named_arns)
 
   # S3 ARNs have no account and secrets use paths, so both get their own resource ARNs in the boundary.
   named_actions = concat(

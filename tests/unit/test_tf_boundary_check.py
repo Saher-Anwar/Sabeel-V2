@@ -25,7 +25,14 @@ def test_arns_with_a_service_pass() -> None:
             "Sid": "B",
             "Effect": "Allow",
             "Action": "s3:*",
-            "Resource": ["arn:aws:s3:::sabeel-dev-*", "arn:aws:iam::111122223333:role/*"],
+            "Resource": [
+                "arn:aws:s3:::sabeel-dev-*",
+                "arn:aws:iam::111122223333:role/*",
+                "arn:aws:budgets::111122223333:budget/sabeel-dev-*",
+                "arn:aws:iam::111122223333:policy/sabeel-ci-*",
+                "arn:aws:ec2:*::image/*",
+                "arn:aws:sns:*:111122223333:*sabeel-dev-*",
+            ],
         },
         {"Sid": "C", "Effect": "Deny", "Action": "*", "NotResource": "arn:aws:ec2:*::image/*"},
     )
@@ -40,6 +47,9 @@ def test_arns_with_a_service_pass() -> None:
         "arn:aws:s*:*:111122223333:*sabeel-dev-*",
         "arn:aws::us-east-1:111122223333:x",
         "sabeel-dev-*",
+        "arn:aws:iam:*:111122223333:*sabeel-dev-*",
+        "arn:aws:iam::111122223333:*sabeel-dev-*",
+        "arn:aws:budgets:us-east-1:111122223333:budget/sabeel-dev-x",
     ],
 )
 def test_arn_without_a_service_is_reported(arn: str) -> None:

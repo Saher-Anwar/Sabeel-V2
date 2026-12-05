@@ -89,7 +89,7 @@ data "aws_iam_policy_document" "boundary" {
       flatten([
         for n in each.value.names : concat(
           ["arn:aws:s3:::${n}"],
-          [for s in local.named_services : "arn:aws:${s}:*:${local.account_id}:*${n}"],
+          [for s, a in local.named_arns : "arn:aws:${s}:${a.region}:${local.account_id}:${a.type}${n}"],
         )
       ]),
       [for p in each.value.secrets : "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:${p}"],
