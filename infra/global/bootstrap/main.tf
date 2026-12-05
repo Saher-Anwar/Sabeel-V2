@@ -374,7 +374,7 @@ data "aws_iam_policy_document" "plan" {
     condition {
       test     = "StringLike"
       variable = "s3:prefix"
-      values   = ["envs/*"]
+      values   = ["envs/*", "env:/*"] # env:/ is where `terraform init` lists workspaces
     }
   }
 

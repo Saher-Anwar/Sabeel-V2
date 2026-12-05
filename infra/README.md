@@ -30,6 +30,7 @@ module folders are filled by the milestones that need them.
 |---|---|---|
 | `make tf` | `fmt`, `validate`, `terraform test` (mocked provider, no AWS), tflint, checkov | T-TF-01, T-TF-02, T-TF-04, T-NFR-11 |
 | `make tf-boundaries` | renders the boundaries from a bootstrap plan and simulates them with `iam:SimulateCustomPolicy` (dev-account credentials; writes nothing) | T-TF-07 |
+| `make tf-plan ENV=dev\|staging\|prod` | CI only (`pr.yml`, `ci-plan` role): plans against the real state, runs T-NFR-10, posts addresses and actions to the PR | T-NFR-10 |
 | `uv run python -m scripts.tf_region_check plan.json` | every planned resource is in us-east-1, no replica or multi-Region key | T-NFR-10 |
 
 checkov has no skip list: each skip sits in the resource it excuses, with the design decision behind it.

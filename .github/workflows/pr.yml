@@ -1,7 +1,5 @@
-# Pull-request pipeline (06 §5, 01 §10). Stages 1 – 4; there are no deploy steps here.
-# Every job calls a `make` target, so CI runs the same commands as `make lint test tf build` locally.
-# Added later: Sys-L when a PR touches the payment code (M7), `plan` for staging and prod (M1.7), the
-# deploy workflows main.yml, nightly.yml, pre-release.yml and preview.yml (M16).
+# Pull-request pipeline (06 §5, 01 §10), stages 1 – 4 and the Terraform plans; no deploy steps here.
+# Every job calls a `make` target. Sys-L comes with M7; main.yml and the other deploy workflows with M16.
 name: pr
 
 on:
@@ -62,6 +60,93 @@ jobs:
       - run: make tf
         env:
           GITHUB_TOKEN: ${{ github.token }} # lets `tflint --init` download the ruleset without rate limits
+
+  plan:
+    name: "3 · plan ${{ matrix.env }} (ci-plan role)"
+    needs: [infra]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # GitHub OIDC for the read-only ci-plan role (01 §8.1)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { env: dev, role: AWS_DEV_PLAN_ROLE_ARN, bucket: TF_DEV_STATE_BUCKET }
+          - { env: staging, role: AWS_LEGACY_PLAN_ROLE_ARN, bucket: TF_LEGACY_STATE_BUCKET }
+          - { env: prod, role: AWS_LEGACY_PLAN_ROLE_ARN, bucket: TF_LEGACY_STATE_BUCKET }
+    env:
+      ROLE_ARN: ${{ secrets[matrix.role] }}
+      TF_STATE_BUCKET: ${{ secrets[matrix.bucket] }}
+    steps:
+      # Fork PRs get no secrets; the legacy account has none until its owner bootstraps it.
+      - name: Skip without this account's plan role
+        if: env.ROLE_ARN == '' || env.TF_STATE_BUCKET == ''
+        run: |
+          mkdir -p dist
+          echo "### \`${{ matrix.env }}\`: skipped (no plan role for this account, or a fork PR)" > "dist/plan-${{ matrix.env }}.md"
+      - if: env.ROLE_ARN != '' && env.TF_STATE_BUCKET != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: env.ROLE_ARN != '' && env.TF_STATE_BUCKET != ''
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+      - if: env.ROLE_ARN != '' && env.TF_STATE_BUCKET != ''
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - if: env.ROLE_ARN != '' && env.TF_STATE_BUCKET != ''
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ env.ROLE_ARN }}
+          role-session-name: pr-plan-${{ matrix.env }}
+          aws-region: us-east-1
+          mask-aws-account-id: true # the logs are public
+      - if: env.ROLE_ARN != '' && env.TF_STATE_BUCKET != ''
+        run: make tf-plan ENV=${{ matrix.env }}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plan-summary-${{ matrix.env }}
+          path: dist/plan-${{ matrix.env }}.md
+          if-no-files-found: ignore
+          retention-days: 7
+
+  plan-comment:
+    name: "3 · post the plans to the PR"
+    needs: [plan]
+    if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: plan-summary-*
+          merge-multiple: true
+          path: plans
+      - name: Create or update the plan comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          marker='<!-- sabeel-terraform-plans -->'
+          {
+            echo "$marker"
+            echo "## Terraform plans"
+            for e in dev staging prod; do
+              echo
+              cat "plans/plan-$e.md" 2>/dev/null || echo "### \`$e\`: plan failed, see the job log"
+            done
+          } > body.md
+          id="$(gh api "repos/$REPO/issues/$PR/comments" --paginate \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | tail -n1)"
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@body.md >/dev/null
+          else
+            gh pr comment "$PR" --repo "$REPO" --body-file body.md
+          fi
 
   build:
     name: "4 · build (arm64 zip, sha256, pip-audit)"

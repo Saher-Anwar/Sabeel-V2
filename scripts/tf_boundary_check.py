@@ -396,12 +396,27 @@ def cases(env: str, other: str, account: str) -> list[Case]:
     return deny + allow
 
 
-def simulate(iam: Any, case: Case, boundary: str, guard: str) -> str:
-    identity = [boundary, guard] if case.principal == "ci" else [ADMIN]
+def plan_cases(account: str) -> list[Case]:
+    """ci-plan: lists and reads env state, writes lock files; nothing else in the state bucket."""
+    b = f"arn:aws:s3:::sabeel-tfstate-{account}"
+    return [
+        Case("plan: list workspaces", "s3:ListBucket", b, True, {"s3:prefix": "env:/"}),
+        Case("plan: list env state", "s3:ListBucket", b, True, {"s3:prefix": "envs/dev/ci/"}),
+        Case("plan: read env state", "s3:GetObject", f"{b}/envs/prod/terraform.tfstate", True),
+        Case("plan: lock file", "s3:PutObject", f"{b}/envs/prod/terraform.tfstate.tflock", True),
+        Case("plan: AMI lookup", "ec2:DescribeImages", "*", True),
+        Case("plan: bootstrap state", "s3:GetObject", f"{b}/bootstrap/terraform.tfstate", False),
+        Case("plan: write state", "s3:PutObject", f"{b}/envs/prod/terraform.tfstate", False),
+        Case("plan: list bootstrap", "s3:ListBucket", b, False, {"s3:prefix": "bootstrap/"}),
+    ]
+
+
+def simulate(iam: Any, case: Case, identity: list[str], boundary: str | None) -> str:
+    """Decision for the CI role (`identity`), or for an admin role created under `boundary`."""
     context = {"aws:RequestedRegion": REGION, **case.context}
     result = iam.simulate_custom_policy(
-        PolicyInputList=identity,
-        PermissionsBoundaryPolicyInputList=[boundary],
+        PolicyInputList=identity if case.principal == "ci" else [ADMIN],
+        PermissionsBoundaryPolicyInputList=[boundary] if boundary else [],
         ActionNames=[case.action],
         ResourceArns=[case.resource],
         ContextEntries=[
@@ -491,7 +506,7 @@ def main() -> int:
         others = [o for o in ("dev", "staging", "prod") if o != env]
         for other in others:
             for case in cases(env, other, account):
-                decision = simulate(iam, case, policies[env], guard)
+                decision = simulate(iam, case, [policies[env], guard], policies[env])
                 ok = (decision == "allowed") == case.allowed
                 failures += not ok
                 if not ok or other == others[0]:
@@ -500,6 +515,12 @@ def main() -> int:
                         f"{mark}  {env:<7} vs {other:<7} {case.principal:<7} "
                         f"{case.name:<34} {decision}"
                     )
+
+    for case in plan_cases(account):
+        decision = simulate(iam, case, [plan_policy, guard], None)
+        ok = (decision == "allowed") == case.allowed
+        failures += not ok
+        print(f"{'ok  ' if ok else 'FAIL'}  ci-plan {case.name:<34} {decision}")
 
     print(f"T-TF-07 ({args.account}): {'PASS' if failures == 0 else f'{failures} FAILURE(S)'}")
     return 0 if failures == 0 else 1

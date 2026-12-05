@@ -16,7 +16,7 @@ TFLINT_CONFIG := $(CURDIR)/infra/.tflint.hcl
 TF_DIRS = $(shell find infra -name '*.tf' -not -path '*/.terraform/*' -printf '%h\n' 2>/dev/null | sort -u)
 TF_TEST_DIRS = $(shell find infra -name '*.tftest.hcl' -not -path '*/.terraform/*' -printf '%h\n' 2>/dev/null | sed 's|/tests$$||' | sort -u)
 
-.PHONY: help sync format lint secrets test coverage tf tf-boundaries build up down openapi audit ci clean
+.PHONY: help sync format lint secrets test coverage tf tf-boundaries tf-plan build up down openapi audit ci clean
 
 help: ## list the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -71,6 +71,9 @@ tf: ## stage 3, infra: fmt, validate, terraform test (mocked, no AWS), tflint, c
 tf-boundaries: ## T-TF-07: simulate the deploy-role boundaries (needs dev-account AWS credentials; writes nothing)
 	$(RUN) python -m scripts.tf_boundary_check --account dev
 	$(RUN) python -m scripts.tf_boundary_check --account legacy
+
+tf-plan: ## plan ENV=dev|staging|prod against its real state (CI plan role, pr.yml); needs TF_STATE_BUCKET
+	scripts/tf_ci_plan.sh $(ENV)
 
 build: ## stage 4: the Lambda zip in the arm64 container, with its sha256 (dist/)
 	scripts/build_zip.sh
