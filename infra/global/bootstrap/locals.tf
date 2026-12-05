@@ -24,13 +24,8 @@ locals {
     }
   }
 
-  # Services whose ARNs carry the resource name: the boundary allows them on
-  # "arn:aws:<service>:*:<account>:*sabeel-<env>-*" (role/, log-group:, trail/, budget/, alias/, topic names).
-  # IAM CreatePolicy rejects a wildcard service ("arn:aws:*:..."), although SimulateCustomPolicy and
-  # ValidatePolicy accept it, so every service needs its own ARN; scripts/tf_boundary_check.py rejects a
-  # wildcard service. Only the services M1 deploys are listed: the boundary must stay under the
-  # 6,144-character limit of a managed policy, and the milestones that add Lambda, SQS, RDS, Scheduler, SES
-  # and CloudWatch alarms extend this list (backlog §Gaps G-17). KMS is named for its aliases only.
+  # Services allowed by name, one ARN each (IAM rejects "arn:aws:*:"). Only M1's services fit the
+  # 6,144-character limit; later milestones extend it (backlog G-17). KMS: aliases only.
   named_services = ["budgets", "cloudtrail", "iam", "kms", "logs", "sns"]
 
   # S3 ARNs have no account and secrets use paths, so both get their own resource ARNs in the boundary.
@@ -39,16 +34,11 @@ locals {
     ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias", "s3:*", "secretsmanager:*"],
   )
 
-  # Services whose ARNs hold only an ID are allowed by the Environment tag instead (01 §8.1). M1 needs EC2
-  # and KMS; the milestones that add API Gateway, Cognito, ACM and SES extend this list, CreateTagged and
-  # DenyTagAdoption.
+  # Services whose ARNs hold only an ID: allowed by the Environment tag instead (01 §8.1).
   tag_services = ["ec2", "kms"]
 
-  # EC2 create calls. aws:RequestTag applies to every resource of a call, so an allow on a resource type
-  # that a call only references (the VPC of a new subnet, the subnet of a new instance) would let a deploy
-  # role build inside a legacy VPC. Types that some create call references therefore get their own
-  # statement limited to the call that makes them; the existing resources a call references must pass
-  # OwnTaggedResources (Environment = <env>).
+  # aws:RequestTag covers every resource of a call, so each type a create call only references gets its
+  # own statement; otherwise a deploy role could build inside a legacy VPC.
   ec2_create_groups = [
     {
       sid     = "CreateTaggedEc2"

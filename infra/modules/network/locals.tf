@@ -1,8 +1,6 @@
 locals {
-  # 01 §3 layout inside the /20 (shown for 10.40.0.0/20):
-  #   public   10.40.0.0/26  (a)  10.40.0.64/26 (b)
-  #   private  10.40.2.0/24  (a)  10.40.3.0/24  (b)
-  #   isolated 10.40.4.0/26  (a)  10.40.4.64/26 (b)
+  # 01 §3 layout, for 10.40.0.0/20: public 10.40.0.0/26, .0.64/26; private 10.40.2.0/24, .3.0/24;
+  # isolated 10.40.4.0/26, .4.64/26.
   zones = {
     a = {
       az       = var.availability_zones[0]

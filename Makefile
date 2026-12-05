@@ -44,9 +44,7 @@ test: ## stage 2: every pytest level (unit, property, integration, contract, sys
 	$(RUN) pytest --cov --cov-report=
 	$(MAKE) coverage
 
-# Per-package thresholds of 07 §5 are separate `coverage report` calls, because coverage.py has one gate.
-# `--fail-under` is checked against the combined line + branch figure, so a branch-only shortfall is not
-# gated on its own; see docs/build/progress.md (M0 notes).
+# One `coverage report` per 07 §5 threshold (coverage.py has a single gate); see progress.md M0 notes.
 coverage: ## coverage gates per package (07 §5)
 	$(RUN) coverage report --include='app/domain/**' --fail-under=100
 	$(RUN) coverage report --include='app/domain/payments/**,app/services/payments/**,app/adapters/stripe/**,app/services/_idempotent.py,app/workers/outbox.py' --fail-under=95

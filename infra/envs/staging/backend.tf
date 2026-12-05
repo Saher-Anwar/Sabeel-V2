@@ -1,6 +1,4 @@
-# State of staging: the legacy account's state bucket (01 §10). The bucket name holds the legacy account id,
-# which is not committed (CLAUDE.md); CI passes it:
-#   terraform init -backend-config="bucket=$TF_STATE_BUCKET"
+# Legacy account state bucket (01 §10); CI passes the bucket at init, its name is not committed.
 # Planned and applied by CI only (CR-3 §2.2).
 terraform {
   backend "s3" {

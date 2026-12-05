@@ -1,6 +1,4 @@
-# T-TF-01 / T-TF-02 (bootstrap): roles per account, OIDC subjects pinned to the repo and environment,
-# boundaries attached, account guardrails, state bucket protected. The boundary's behaviour is T-TF-07
-# (scripts/tf_boundary_check.py, IAM policy simulation).
+# T-TF-01 / T-TF-02 (bootstrap). The boundary's behaviour is T-TF-07 (scripts/tf_boundary_check.py).
 mock_provider "aws" {
   mock_data "aws_caller_identity" {
     defaults = {

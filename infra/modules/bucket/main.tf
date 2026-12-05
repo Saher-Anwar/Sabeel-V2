@@ -1,7 +1,5 @@
-# Two resources because prevent_destroy cannot take a variable (01 §10 "Data protection", CR-3).
-# Keep both blocks identical apart from force_destroy and the lifecycle.
-#
-# Checks skipped for every bucket made by this module, with the design decision behind each:
+# Two resources because prevent_destroy cannot take a variable; keep them identical apart from
+# force_destroy and the lifecycle.
 resource "aws_s3_bucket" "protected" {
   #checkov:skip=CKV_AWS_144:No cross-Region replication: us-east-1 only, owner decision 08 P2-23 (01 A-13, AR-5).
   #checkov:skip=CKV2_AWS_62:No S3 event notifications: nothing consumes bucket events (01 §4).

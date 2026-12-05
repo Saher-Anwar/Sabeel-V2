@@ -71,9 +71,7 @@ data "aws_iam_policy_document" "deploy_trust" {
   }
 }
 
-# The boundary is both the cap on every role a deploy role creates and the deploy role's own permissions
-# (01 §8.1). It allows only the environment's own names, its Environment tag, metadata reads and its
-# state prefix, and denies everything that belongs to another environment, the legacy stack or Horilla.
+# The cap on every role a deploy role creates, and the deploy role's own permissions (01 §8.1).
 data "aws_iam_policy_document" "boundary" {
   for_each = local.envs
 
@@ -83,9 +81,7 @@ data "aws_iam_policy_document" "boundary" {
     resources = ["*"]
   }
 
-  # Allow-list by name: the environment's sabeel-<env>- names and sabeel/<env>/ secrets. Anything else,
-  # including other environments, the legacy stack, Horilla, the CI roles and the state bucket's own
-  # settings, is outside it and so implicitly denied.
+  # Allow-list by name; everything else (other envs, legacy, Horilla, CI roles) is implicitly denied.
   statement {
     sid     = "OwnNamedResources"
     actions = local.named_actions
