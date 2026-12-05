@@ -29,6 +29,49 @@ def test_redact_replaces_never_logged_keys_at_any_depth() -> None:
     }
 
 
+def test_redact_catches_keys_that_contain_a_sensitive_word() -> None:
+    """The review finding: exact names missed `parent_email`, `child_first_name`, `X-Api-Key`."""
+    sensitive = {
+        "parent_email": "a@b.ca",
+        "guardian_phone": "902",
+        "child_first_name": "Amina",
+        "child_last_name": "Khan",
+        "billing_address": "1 Main St",
+        "date_of_birth": "2018-01-01",
+        "medical_notes": "asthma",
+        "aid_document_name": "pay-stub.pdf",
+        "X-Api-Key": "k",
+        "Stripe-Signature": "t=1,v1=x",
+        "request_body": "{}",
+        "refresh_token": "t",
+        "client_secret": "s",
+    }
+    assert redact(sensitive) == dict.fromkeys(sensitive, REDACTED)
+
+
+def test_redact_keeps_every_field_that_04_section_2_2_allows() -> None:
+    """The doc is the oracle (07 T-4): the allowed fields of the table must not be redacted."""
+    text = (REPO_ROOT / "docs/proposed/04-notifications-observability.md").read_text()
+    section = text.split("### 2.2 Log fields and PII rules")[1].split("### 2.3")[0]
+    allowed: set[str] = set()
+    for first, second in re.findall(r"^\| ([^|]+) \| ([^|]+) \| [^|]+ \|$", section, re.MULTILINE):
+        if first.strip().startswith(("Field", "**Never")):
+            continue
+        for code in re.findall(r"`([^`]+)`", first + " " + second):
+            allowed.update(
+                re.findall(r"\b[a-z][a-z_]*\b", code.split("…")[0]) if "," in code else []
+            )
+            if re.fullmatch(r"[a-z_]+", code):
+                allowed.add(code)
+    assert {"function_name", "stripe_key", "stripe_account_id", "outbox_id", "route"} <= allowed
+    assert [key for key in sorted(allowed) if redact({key: "x"})[key] == REDACTED] == []
+
+
+def test_redact_masks_an_email_address_inside_text() -> None:
+    cleaned = redact("send failed for parent.name+tag@example.co.uk after retry")
+    assert cleaned == f"send failed for {REDACTED} after retry"
+
+
 def test_redact_masks_stripe_secret_shapes_inside_text() -> None:
     cleaned = redact(f"call failed with key {stripe_key()} at /v1/x")
     assert stripe_key() not in cleaned
@@ -122,7 +165,13 @@ def test_correlation_scope_restores_after_an_error() -> None:
     assert get_correlation_id() is None
 
 
-def test_is_uuid() -> None:
-    assert is_uuid(str(uuid.uuid4()))
+def test_is_uuid_accepts_only_the_canonical_form() -> None:
+    canonical = str(uuid.uuid4())
+    assert is_uuid(canonical)
+    assert is_uuid(canonical.upper())
     assert not is_uuid("not-a-uuid")
     assert not is_uuid("")
+    # uuid.UUID() alone would accept each of these (the review finding).
+    assert not is_uuid(canonical.replace("-", ""))
+    assert not is_uuid("{" + canonical + "}")
+    assert not is_uuid("urn:uuid:" + canonical)

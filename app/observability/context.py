@@ -14,12 +14,15 @@ def get_correlation_id() -> str | None:
 
 
 def is_uuid(value: str) -> bool:
-    """True when ``value`` is a UUID: the only ``X-Request-Id`` a request may bring (06 §2.7)."""
+    """True when ``value`` is a canonical UUID, the only ``X-Request-Id`` a request may bring.
+
+    ``uuid.UUID`` alone also accepts braces, a ``urn:uuid:`` prefix and missing hyphens; the id is
+    echoed in a response header and in every log line, so only the canonical text is accepted.
+    """
     try:
-        uuid.UUID(value)
-    except ValueError:
+        return str(uuid.UUID(value)) == value.lower()
+    except ValueError, AttributeError, TypeError:
         return False
-    return True
 
 
 @contextmanager
