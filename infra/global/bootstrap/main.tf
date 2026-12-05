@@ -79,7 +79,7 @@ data "aws_iam_policy_document" "boundary" {
 
   statement {
     sid       = "ReadMetadata"
-    actions   = local.read_actions
+    actions   = local.boundary_read_actions
     resources = ["*"]
   }
 
@@ -90,7 +90,12 @@ data "aws_iam_policy_document" "boundary" {
     sid     = "OwnNamedResources"
     actions = local.named_actions
     resources = concat(
-      flatten([for n in each.value.names : ["arn:aws:s3:::${n}", "arn:aws:*:*:${local.account_id}:*${n}"]]),
+      flatten([
+        for n in each.value.names : concat(
+          ["arn:aws:s3:::${n}"],
+          [for s in local.named_services : "arn:aws:${s}:*:${local.account_id}:*${n}"],
+        )
+      ]),
       [for p in each.value.secrets : "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:${p}"],
     )
   }

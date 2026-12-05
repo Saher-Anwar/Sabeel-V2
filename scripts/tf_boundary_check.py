@@ -9,13 +9,17 @@ so the legacy account is never touched.
     uv run python -m scripts.tf_boundary_check --account legacy   # ci-apply-staging, ci-apply-prod
     uv run python -m scripts.tf_boundary_check --account dev      # ci-dev
 
-Exit code 0 when every case matches its expectation and every policy fits the 6,144-character limit.
+Exit code 0 when every case matches its expectation, every policy fits the 6,144-character limit and
+every resource ARN names its service. SimulateCustomPolicy and Access Analyzer ValidatePolicy both
+accept "arn:aws:*:...", but IAM CreatePolicy rejects it ("Resource vendor must be fully
+qualified"), so that last check is static.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from dataclasses import dataclass, field
 from typing import Any
@@ -84,6 +88,27 @@ def cases(env: str, other: str, account: str) -> list[Case]:
             "other env trail",
             "cloudtrail:StopLogging",
             f"arn:aws:cloudtrail:{REGION}:{a}:trail/{oth}-trail",
+            False,
+        ),
+        Case(
+            "other env topic", "sns:Publish", f"arn:aws:sns:{REGION}:{a}:{oth}-ops-critical", False
+        ),
+        Case(
+            "other env log group",
+            "logs:DeleteLogGroup",
+            f"arn:aws:logs:{REGION}:{a}:log-group:{oth}-cloudtrail",
+            False,
+        ),
+        Case(
+            "other env budget",
+            "budgets:ModifyBudget",
+            f"arn:aws:budgets::{a}:budget/{oth}-monthly-cost",
+            False,
+        ),
+        Case(
+            "other env alias",
+            "kms:DeleteAlias",
+            f"arn:aws:kms:{REGION}:{a}:alias/{oth}-data",
             False,
         ),
         Case(
@@ -237,8 +262,8 @@ def cases(env: str, other: str, account: str) -> list[Case]:
         Case("EBS default encryption", "ec2:DisableEbsEncryptionByDefault", "*", False),
         Case(
             "other region",
-            "sqs:CreateQueue",
-            f"arn:aws:sqs:eu-west-1:{a}:{own}-outbox.fifo",
+            "sns:CreateTopic",
+            f"arn:aws:sns:eu-west-1:{a}:{own}-ops-critical",
             False,
             {"aws:RequestedRegion": "eu-west-1"},
         ),
@@ -300,7 +325,32 @@ def cases(env: str, other: str, account: str) -> list[Case]:
     ]
     allow = [
         # Positive controls: without them a broken simulation that denies everything would pass.
-        Case("own queue", "sqs:CreateQueue", f"arn:aws:sqs:{REGION}:{a}:{own}-outbox.fifo", True),
+        Case("own topic", "sns:CreateTopic", f"arn:aws:sns:{REGION}:{a}:{own}-ops-critical", True),
+        Case(
+            "own log group",
+            "logs:CreateLogGroup",
+            f"arn:aws:logs:{REGION}:{a}:log-group:{own}-cloudtrail",
+            True,
+        ),
+        Case(
+            "own trail",
+            "cloudtrail:CreateTrail",
+            f"arn:aws:cloudtrail:{REGION}:{a}:trail/{own}-trail",
+            True,
+        ),
+        Case(
+            "own budget",
+            "budgets:ModifyBudget",
+            f"arn:aws:budgets::{a}:budget/{own}-monthly-cost",
+            True,
+        ),
+        Case("own alias", "kms:CreateAlias", f"arn:aws:kms:{REGION}:{a}:alias/{own}-data", True),
+        Case(
+            "own secret",
+            "secretsmanager:CreateSecret",
+            f"arn:aws:secretsmanager:{REGION}:{a}:secret:sabeel/{env}/turnstile-secret-AbCdEf",
+            True,
+        ),
         Case("own bucket policy", "s3:PutBucketPolicy", f"arn:aws:s3:::{own}-audit-{a}", True),
         Case(
             "own role with boundary",
@@ -367,6 +417,22 @@ def minified_length(policy_json: str) -> int:
     return len(json.dumps(json.loads(policy_json), separators=(",", ":")))
 
 
+_ARN_WITH_SERVICE = re.compile(r"^arn:aws:[a-z0-9-]+:")
+
+
+def invalid_resource_arns(policy_json: str) -> list[str]:
+    """Resource and NotResource entries that IAM CreatePolicy rejects: an ARN whose service field
+    is empty or holds a wildcard. Empty means the policy passes."""
+    problems: list[str] = []
+    for statement in json.loads(policy_json).get("Statement", []):
+        for key in ("Resource", "NotResource"):
+            values = statement.get(key, [])
+            for arn in [values] if isinstance(values, str) else values:
+                if arn != "*" and not _ARN_WITH_SERVICE.match(arn):
+                    problems.append(f"{statement.get('Sid', '?')}: {arn}")
+    return problems
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--account", choices=["dev", "legacy"], required=True)
@@ -401,6 +467,9 @@ def main() -> int:
         status = "ok" if size <= MANAGED_POLICY_LIMIT else "TOO LARGE"
         failures += status != "ok"
         print(f"size  {name:<18} {size:>5} / {MANAGED_POLICY_LIMIT}  {status}")
+        for problem in invalid_resource_arns(doc):
+            failures += 1
+            print(f"FAIL  {name:<18} resource ARN without a service: {problem}")
 
     envs = sorted(policies)
     for env in envs:

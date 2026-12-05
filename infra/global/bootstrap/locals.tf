@@ -24,15 +24,20 @@ locals {
     }
   }
 
-  # Services whose ARNs carry the resource name. One ARN per name pattern covers all of them
-  # ("arn:aws:*:*:<account>:*sabeel-staging-*" matches function:, alarm:, role/, log-group:/aws/lambda/, ...);
-  # S3 ARNs have no account and secrets use paths, so both are listed separately. This keeps the boundary
-  # under the 6,144-character limit of a managed policy.
-  named_actions = [
-    "budgets:*", "cloudtrail:*", "cloudwatch:*", "iam:*", "lambda:*", "logs:*", "rds:*", "s3:*", "scheduler:*",
-    "secretsmanager:*", "ses:*", "sns:*", "sqs:*",
-    "kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias",
-  ]
+  # Services whose ARNs carry the resource name: the boundary allows them on
+  # "arn:aws:<service>:*:<account>:*sabeel-<env>-*" (role/, log-group:, trail/, budget/, alias/, topic names).
+  # IAM CreatePolicy rejects a wildcard service ("arn:aws:*:..."), although SimulateCustomPolicy and
+  # ValidatePolicy accept it, so every service needs its own ARN; scripts/tf_boundary_check.py rejects a
+  # wildcard service. Only the services M1 deploys are listed: the boundary must stay under the
+  # 6,144-character limit of a managed policy, and the milestones that add Lambda, SQS, RDS, Scheduler, SES
+  # and CloudWatch alarms extend this list (backlog §Gaps G-17). KMS is named for its aliases only.
+  named_services = ["budgets", "cloudtrail", "iam", "kms", "logs", "sns"]
+
+  # S3 ARNs have no account and secrets use paths, so both get their own resource ARNs in the boundary.
+  named_actions = concat(
+    [for s in local.named_services : "${s}:*" if s != "kms"],
+    ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias", "s3:*", "secretsmanager:*"],
+  )
 
   # Services whose ARNs hold only an ID are allowed by the Environment tag instead (01 §8.1). M1 needs EC2
   # and KMS; the milestones that add API Gateway, Cognito, ACM and SES extend this list, CreateTagged and
@@ -81,6 +86,13 @@ locals {
     "sqs:GetQueue*", "sqs:List*",
     "sts:GetCallerIdentity",
     "tag:GetResources",
+  ]
+
+  # The boundary allows only the reads of the services it can deploy (size limit, see named_services);
+  # ci-plan, a policy of its own, keeps the whole list.
+  boundary_read_actions = [
+    for a in local.read_actions : a
+    if contains(concat(local.named_services, local.tag_services, ["s3", "secretsmanager", "sts", "tag"]), split(":", a)[0])
   ]
 
   # Global or region-less services excluded from the us-east-1 region lock (NFR-22).
