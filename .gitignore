@@ -39,3 +39,6 @@ mutants/
 
 # Build output (scripts/build_zip.sh)
 dist/
+
+# Lock files are committed for root modules only (global/, envs/); reusable modules do not pin providers.
+infra/modules/**/.terraform.lock.hcl
