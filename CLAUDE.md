@@ -1,0 +1,1 @@
+- Stripe MCP (plugin:stripe:stripe) is connected via OAuth to SANDBOX accounts only. Use it for inspecting and setting up sandbox data (products, prices, test customers, checking events). If any MCP response shows livemode: true, stop and tell me.

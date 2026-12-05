@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "stripe-docs": {
+      "commit": "6a71a48307fbae89b1b8dc414c2e040a9e633606",
+      "computedHash": "e4d4628efd7efb5558971920fcbf94176691fa279990a9a8b0833c12bf54bc0d",
+      "skillPath": "skills/stripe-docs/SKILL.md",
+      "source": "stripe/ai",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
