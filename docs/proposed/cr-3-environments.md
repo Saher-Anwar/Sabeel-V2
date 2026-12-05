@@ -1,6 +1,6 @@
 # CR-3: Environments and Phase 3 gaps
 
-**Date:** 2026-12-05. **Status:** accepted by the owner, except the items in §7, which are still open.
+**Date:** 2026-12-05. **Status:** accepted by the owner. One item in §7 is still open.
 **Why:** the Phase 3 setup found 13 gaps between the design and the new repo
 ([../build/backlog.md](../build/backlog.md) §Gaps, G-1 – G-13). This change request records the owner's answers and
 the design changes they cause. The binding docs (00 – 09) were edited to match. §6 lists every edit.
@@ -19,6 +19,10 @@ answers of `../current/08-answers.md`.
 | P3-5 | What happens to the old experiments in the dev account? | They will be deleted before this system is deployed there. Terraform never adopts or imports them, and name clashes with them are not a concern. | G-13 |
 | P3-6 | Which repo is the system built in? | **This repo (Sabeel-V2).** The old repo (`~/Public/Projects/Sabeel`, `SabeelTech/Sabeel`) is reference only. | G-7 |
 | P3-7 | G-3, G-4, G-6, G-8, G-12 | The recommended resolutions are accepted (§4, §5). | G-3, G-4, G-6, G-8, G-12 |
+| P3-8 | The test fixtures assume two schools. Rewrite them or drop the checks? | **Rewrite** around the 3 Stripe accounts: `three_accounts`, `other-accounts-untouched`, accounts by purpose (07 §2, T-FR-24, T-CON-09). | G-2 |
+| P3-9 | The dev account is a personal, standalone AWS account outside the Sabeel Organization. Keep it? | **Keep it for now.** Developers use it only through `preview.yml`. Moving later means redoing the dev bootstrap; dev stacks are disposable. | G-14 |
+| P3-10 | Where does the repo live? | **`github.com/Saher-Anwar/Sabeel-V2`**, private, under a personal GitHub account. The OIDC trust policies name this repo. | G-15 |
+| P3-11 | Who deletes the old experiments in the dev account? | **Claude, without asking, everything except the `Bill_Watch` alarm.** Done 2026-12-05 (§2.6). | G-16 |
 
 ## 2. Environments (G-1, G-9, G-11)
 
@@ -35,7 +39,7 @@ A change goes **local → pull request (CI) → dev stack if needed → merge �
 
 | Topic | Rule |
 |---|---|
-| Account | The dev AWS account (851725288046), reached with the AWS CLI `default` profile. It is the only account in its own AWS Organization. It is **not** part of the Sabeel Organization, so the Sabeel credits do not cover it (§7 Q-2) |
+| Account | The dev AWS account (851725288046), reached with the AWS CLI `default` profile. It is the only account in its own AWS Organization. It is **not** part of the Sabeel Organization, so the Sabeel credits do not cover it. Kept for now (P3-9) |
 | Terraform | Root `infra/envs/dev/`, the same modules as staging and prod with smaller settings. Variable `name` is the developer's handle (lowercase letters, 2–12 characters). State lives in the dev account's own state bucket (dev bootstrap, §2.3) under the key `envs/dev/<name>/terraform.tfstate` |
 | Names and tags | `sabeel-dev-<name>-` prefix; tags `Environment=dev`, `Owner=<name>`, `ExpiresAt=<UTC time>` |
 | Lifetime | Created and destroyed by `preview.yml` (`workflow_dispatch`: branch, name, action). An hourly job in the same workflow destroys every stack whose `ExpiresAt` has passed, **8 hours** after creation by default |
@@ -77,6 +81,19 @@ The nightly apply tests (07 T-TF-05) run in the **dev account** with the `ci-dev
 `sabeel-tftest-` prefix. The prod account then holds no throwaway resources. T-TF-07, the boundary simulation of the
 staging role, stays as it is: `iam simulate-principal-policy` writes nothing.
 
+### 2.6 Dev account clean-up (G-13, G-16)
+
+On 2026-12-05 every leftover in the dev account was deleted (P3-11):
+- the SAM bootstrap stack and its versioned bucket, `dev-sabeel-content` and the Elastic Beanstalk bucket;
+- 5 Lambda functions, 2 REST APIs (`ProjectLauncherAPI` in us-east-1, `TheDarkPapa` in us-east-2), a Step Functions
+  state machine, an EventBridge schedule, API destination and connection (with its managed secret);
+- 2 SNS topics, the Elastic Beanstalk application, 68 log groups;
+- 19 IAM roles, 1 instance profile and 18 customer-managed policies.
+
+Kept: the `Bill_Watch` alarm, the IAM users, the billing payment method and AWS service-linked roles. A re-check of
+all regions found nothing else. `Bill_Watch` sends to `Default_CloudWatch_Alarms_Topic`, which does not exist, so the
+alarm currently notifies nobody.
+
 ## 3. Repo (G-7)
 
 This is a new repo (P3-6). The parts of ADR-10, 06 §1 and 08 P2-46 / 06 OQ-B4 that assume the old repo (branch
@@ -112,7 +129,7 @@ G-12 (the Security, Migration and runbook docs) stays as planned in milestone M1
 | 00 | Header line; ADR-09 (dev stacks); ADR-10 (new repo); R-4 (dev account quota); OQ-6 resolved (P3-3); Decisions summary row 9 |
 | 01 | §8.1 `ci-dev` role; §10: `envs/dev/`, `environment` values, state key, data protection (`protect` flag), CI and nightly rows |
 | 06 | §1 repo note; `ENVIRONMENT` values; CI stage 3 and the preview workflow |
-| 07 | T-STR-28 (4th account); T-TF-02 (`dev`); T-TF-05 (dev account); G-8 citations; T-MIG-02 (DBML tables); new T-MIG-11, T-NFR-17; environment table; the "Requests" note on public routes |
+| 07 | §2 fixtures and factories (three accounts); T-FR-24, T-CON-09 (G-2); T-STR-28 (4th account); T-TF-02 (`dev`); T-TF-05 (dev account); G-8 citations; T-MIG-02 (DBML tables); new T-MIG-11, T-NFR-17; environment table; the "Requests" note on public routes |
 | 08 | Dev note, combined row, savings row and OQ 3 (P3-1) |
 | 09 | Public route count; build order M1 (no legacy removal); envs row |
 | README | This CR listed |
@@ -121,14 +138,11 @@ G-12 (the Security, Migration and runbook docs) stays as planned in milestone M1
 
 ## 7. Still open
 
-These need the owner's decision. The backlog tracks them as G-2, G-14, G-15 and G-16.
+Q-1 to Q-4 were answered as P3-8 to P3-11. One question remains (backlog G-15):
 
 | # | Question | Blocks |
 |---|---|---|
-| Q-1 (G-2) | Test fixtures still assume two schools. Rewrite them around the 3 Stripe accounts, or drop the cross-school checks? | M0.4 (test scaffolding), M3, M7 – M8 |
-| Q-2 (G-14) | The dev account is a personal, standalone AWS account outside the Sabeel Organization. Keep using it for dev stacks, or move dev into a Sabeel-owned account? | Dev bootstrap (M1), dev stacks |
-| Q-3 (G-15) | The new repo has no GitHub remote. Where does it live, and does that GitHub plan allow the manual approval step before prod? | M0 (CI), M1 (OIDC trust), M16 |
-| Q-4 (G-16) | The dev account still holds the old experiments. Who deletes them, and when? | First dev apply |
+| Q-5 (G-15) | The repo is private under a personal GitHub account. On GitHub Free, Pro and Team, environment required reviewers work only in public repos, so the manual approval before prod (ADR-09) needs another mechanism or plan | M16.1 |
 
 ## 8. Owner actions
 
@@ -136,4 +150,4 @@ These need the owner's decision. The backlog tracks them as G-2, G-14, G-15 and 
 2. Raise the legacy account's Lambda quota to 1,000 before the first staging deploy (00 R-4).
 3. Apply `infra/global/bootstrap` once in the legacy account when M1 has built it (§2.3).
 4. Raise, or approve raising, the dev account's Lambda quota (§2.4).
-5. Delete, or approve deleting, the dev account's old experiments (P3-5, Q-4).
+5. Optional: point `Bill_Watch` at an SNS topic with your email, or it stays silent (§2.6).

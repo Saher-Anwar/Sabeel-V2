@@ -43,8 +43,8 @@ Skills used: wshobson `python-testing-patterns`, `async-python-patterns`, `uv-pa
 
 ```
 tests/
-├── conftest.py              # markers (unit, integration, contract, system, load); autouse fixtures: clock, Stripe invariant checker, other-school-untouched check, log canary capture
-├── factories/               # builders (make_school, make_user(role, school), make_program, make_student, make_application, make_stripe_account, …); every builder requires an explicit school
+├── conftest.py              # markers (unit, integration, contract, system, load); autouse fixtures: clock, Stripe invariant checker, `other-accounts-untouched` check, log canary capture
+├── factories/               # builders (make_user(role), make_program, make_student, make_application, make_stripe_account(purpose), …); every builder of a Stripe-linked row requires an explicit account (CR-3 G-2)
 ├── fakes/                   # FakeStripeTransport (script, fault injection, recording), InMemoryQueue, FakeMailer, FrozenClock, ApiGatewayScope
 ├── data/                    # recorded thin-event payloads, golden discount tables from financial_service, canary PII and PAN, API Gateway v2 sample events
 ├── oracles/                 # independent expectations: permission matrix (02 §2), state-diagram parser (03 §4, 05 §6a), expected constraints (05 DBML), key permissions (03 §3.2), alarm list (04 §2.4)
@@ -75,7 +75,7 @@ infra/envs/{staging,prod}/tests/ # plan-only root tests with each environment's 
 | Topic | Rule |
 |---|---|
 | Database per test | The session migrates once (this is T-MIG-01); each test gets `CREATE DATABASE … TEMPLATE`, so concurrency tests can commit for real and tests never share rows |
-| Fixtures | `two_schools` (school A and B, each with an active registry row, pointing at fake `acct_` ids or at the CI sandbox accounts) · `login_as(role, school)` · `stripe` (recording transport) · `clock` · `queues` · `outbox_worker` |
+| Fixtures | `three_accounts` (one active registry row per purpose, `donations`, `membership` and `school`, pointing at fake `acct_` ids or at the CI sandbox accounts; CR-3 G-2) · `login_as(role)` · `stripe` (recording transport) · `clock` · `queues` · `outbox_worker` |
 | Factories | Plain builder functions returning ORM rows, with no implicit default Stripe account: forgetting the account is a `TypeError`, not a wrong-account row |
 | Account isolation | T-5 invariants run through autouse fixtures. `other-accounts-untouched` hashes the rows bound to the other accounts before and after each money-path test and fails on any change |
 | Test data | Synthetic only (seeded Faker). Stripe objects carry `metadata.run_id` and `env=ci`; a nightly janitor deletes CI objects older than 24 h and test clocks after each test |
@@ -126,7 +126,7 @@ Legend: **FT** fault-injecting transport · **SB** CI org sandbox · **PW** Play
 | T-FR-21 | I | B | School recipient lists (`/school/settings`) CRUD; an application submit mails exactly the `application_submitted` list; a tuition alert goes to `tuition_payment_alerts`, a donation or membership alert to `payment_alerts` | FR-13, 04 N-6 | httpx, moto SES |
 | T-FR-22 | I | B | PreSignUp reads the phone from the `phone_number` user attribute only, the portal's only location (00 OQ-4); duplicate and missing are rejected; one `ListUsers` call with `Limit 1` | FR-14, A-5 | moto Cognito |
 | T-FR-23 | I + Sys-L | B | Account registry: register → pending → worker verification → active; each failure reason (`id_mismatch`, `mode_mismatch`, `charges_disabled`, `country`, `currency`, `duplicate`, `not_in_org`); deactivate needs acknowledgement of open subscriptions; reactivation re-verifies. Sandbox: real `GET /v1/account` for each CI account and the publishable-key probe | FR-15, NFR-27, AC-4, 03 §3.4 | FT, SB |
-| T-FR-24 | Sys-L | B | Events from each of the 4 CI accounts reach the right account and school | FR-16, ADR-13 | SB, CLI |
+| T-FR-24 | Sys-L | B | Events from each of the 3 registered CI accounts update only that account's rows (the unregistered 4th account: T-STR-28) | FR-16, ADR-13 | SB, CLI |
 | T-FR-25 | I | B | Every job is registered and runs once per (job, date); a second invoke is a no-op; `JobCompleted` is emitted; waitlist placement from the outbox `placement` op is idempotent | FR-8, ADR-11 | moto SQS |
 | T-FR-26 | I | B | Notification rows 1–10 and 13–24 of 04 §1.3 (incl. the `payment_alerts` staff list, school and org level): one row per trigger in the same transaction, dedupe key, template snapshot in each locale (customer templates `en` and `ar`, Arabic HTML `dir="rtl"`, CI fails when one is missing; locale from `app_user.email_locale` or `guest_locale`, 08 P2-37), suppression list honoured, `NOTIFICATIONS_MODE` off, log and live | FR-2, FR-5, FR-6, NFR-31, 04 N-1…N-10 | syrupy, moto SES |
 | T-FR-27 | Sys-S | B | SES mailbox simulator: success, bounce, complaint update the row and `email_suppression` | MON-5, 04 N-7 | pytest, boto3 |
@@ -234,7 +234,7 @@ Legend: **FT** fault-injecting transport · **SB** CI org sandbox · **PW** Play
 | T-CON-06 | I | W | Two different events of one object in parallel: serialised by the lock; the final state is Stripe's latest | STR-18, F-14 | threads, FT |
 | T-CON-07 | I | W | The same outbox message delivered twice at once: one claim wins; if both reach Stripe they use one key | ADR-11 | threads, FT |
 | T-CON-08 | I | W | Two `jobs` invocations for one (job, date): one runs | ADR-11, STR-9 | threads |
-| T-CON-09 | I | B | Concurrent registration of one account, or of two active accounts for one school: one wins | ADR-07 b | asyncio, httpx |
+| T-CON-09 | I | B | Concurrent registration of one account, or of two active accounts for one purpose: one wins | ADR-07 b | asyncio, httpx |
 | T-CON-10 | I | B | Deactivate vs concurrent checkout: the checkout fails 409 or the attempt is cancelled; none stays open on a deactivated account | 03 §3.4, E-2 | asyncio, httpx |
 | T-CON-11 | I | B | The same `If-Match` ×N: exactly one 200, the rest 412 | 02 C-9a, DM-3 | asyncio, httpx |
 | T-CON-12 | I | B | Withdraw vs approve on one application: exactly one wins, state is consistent | ADR-11 | asyncio, httpx |

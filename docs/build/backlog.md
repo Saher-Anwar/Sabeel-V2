@@ -23,8 +23,8 @@ cannot follow it stops and raises a change request.
 
 | ID | Milestone | 09 phase | Depends on | Model |
 |---|---|---|---|---|
-| M0 | Scaffold, tooling & CI | 0–1 | – (CI needs a GitHub repo, G-15) | sonnet |
-| M1 | Terraform foundation | 1 | M0; dev apply waits on G-14 and G-16 | sonnet (IAM tasks opus) |
+| M0 | Scaffold, tooling & CI | 0–1 | – | sonnet |
+| M1 | Terraform foundation | 1 | M0 | sonnet (IAM tasks opus) |
 | M2 | Data layer & migrations | 2 | M0, M1 | opus |
 | M3 | API skeleton, auth & RBAC | 3 | M2 | opus |
 | M4 | Async backbone: outbox, queues, worker, jobs | 3–4 | M2, M3 | opus |
@@ -63,7 +63,7 @@ running, so that each later task only adds code and tests.
 | M0.4 | `tests/` layout of 07 §2: `conftest.py` markers (unit, integration, contract, system, load) and a `tid` marker for Test IDs, `factories/`, `fakes/` (FrozenClock, InMemoryQueue, FakeMailer stubs), `oracles/` package; Testcontainers Postgres 18 session fixture with template databases |
 | M0.5 | `.pre-commit-config.yaml` (ruff, mypy, import-linter, gitleaks, `terraform fmt`, `uv lock --check`), `docker-compose.yml` (postgres:18; `stripe-cli` and `aws` profiles stubbed), `docker/dev.Dockerfile`, `docker/lambda-build.Dockerfile` + `scripts/build_zip.sh` (arm64 zip + sha256) |
 | M0.6 | `.github/workflows/pr.yml` stage 1 (static) + stage 2 (unit/integration) + zip build; `CODEOWNERS`, `dependabot.yml`. Verify Python 3.14 wheels on arm64 and test tools (06 B-R4, 07 T-R4) and the arm64 runner (06 OQ-B5); record findings |
-| M0.7 | Phase-0 prerequisites list (human actions, tracked here, not code; CR-3 §8): Lambda quota raise in the legacy account to 1,000 before the first staging deploy (00 R-4) and in the dev account before parallel dev stacks; access policies on the Stripe org keys (owner, P3-3); deletion of the dev account's old experiments (G-16); bootstrap of the legacy account by the owner (after M1.1); cost-allocation tags (payer admin); CI and staging Stripe org sandboxes (07 §5); a personal Stripe org sandbox per developer |
+| M0.7 | Phase-0 prerequisites list (human actions, tracked here, not code; CR-3 §8): Lambda quota raise in the legacy account to 1,000 before the first staging deploy (00 R-4) and in the dev account before parallel dev stacks; access policies on the Stripe org keys (owner, P3-3); bootstrap of the legacy account by the owner (after M1.1); cost-allocation tags (payer admin); CI and staging Stripe org sandboxes (07 §5); a personal Stripe org sandbox per developer |
 
 **FR/NFR.** Groundwork for all; NFR-18/NFR-29 guard (T-ARC-04).
 **Test IDs.** T-ARC-01, T-ARC-03, T-ARC-04.
@@ -79,7 +79,7 @@ scans in CI. The modules are applied first as a dev stack in the dev account (CR
 plans until M16.
 
 **Depends on.** M0. G-1 is resolved by [CR-3](../proposed/cr-3-environments.md): dev root `infra/envs/dev/`, one
-stack per developer. The first dev apply waits on G-14 (which account hosts dev) and G-16 (old experiments deleted).
+stack per developer. The dev account is kept (G-14) and was cleaned on 2026-12-05 (G-16).
 **Model.** sonnet; M1.1 and M1.6 opus (IAM, security boundaries).
 
 | # | Task |
@@ -519,7 +519,7 @@ records the answers.
 | # | Gap | Status | Affects | Resolution |
 |---|---|---|---|---|
 | G-1 | The design had no dev environment and only `infra/envs/{staging,prod}` | **Resolved** (CR-3 P3-1) | M1, M16 | On-demand dev stacks, one per developer, in the dev account; root `infra/envs/dev/` |
-| G-2 | 07 §2 still uses multi-school fixtures (`two_schools`, `make_school`, `login_as(role, school)`, other-school checks); T-FR-24 and T-CON-09 mention schools. ADR-07 has one school and no `school_id` (08 P2-7) | **Open** (owner question, CR-3 §7 Q-1) | M0.4, M3, M7–M8 | Proposed: fixtures built around the 3 Stripe accounts (`three_accounts`, `other-accounts-untouched`) |
+| G-2 | 07 §2 still uses multi-school fixtures (`two_schools`, `make_school`, `login_as(role, school)`, other-school checks); T-FR-24 and T-CON-09 mention schools. ADR-07 has one school and no `school_id` (08 P2-7) | **Resolved** (CR-3 P3-8) | M0.4, M3, M7–M8 | Fixtures built around the 3 Stripe accounts (`three_accounts`, `other-accounts-untouched`) |
 | G-3 | Public route count 9 vs 11 | **Resolved** (CR-3 §4) | M3, M16 | 11; the 02 §2 list is the oracle |
 | G-4 | Stripe-waiting routes 10 (NFR-26) vs 11 | **Resolved** (CR-3 §4) | M3, M17 | 11; NFR-26 in `docs/current` is read as 11 |
 | G-5 | CI org sandbox 4 vs 5 accounts | **Resolved** (CR-3 P3-4) | M7.7, M8.5 | 4 for now; grows with the app accounts |
@@ -531,6 +531,6 @@ records the answers.
 | G-11 | Lambda quota is 10 in both the dev and the legacy account | **Resolved in design** (CR-3 §2.4); owner actions in M0.7 | M3.7 onward | Dev stacks reserve no concurrency; legacy account raised to 1,000 before staging |
 | G-12 | The Security, Migration and Ops-runbook docs don't exist yet | Planned | M12, M18 | Written in M12 |
 | G-13 | Old experiments in the dev account | **Resolved** (CR-3 P3-5) | M1 | Deleted before deploy; never adopted by Terraform. Who deletes them and when: G-16 |
-| G-14 | The dev account (851725288046) is the only account of a personal AWS Organization, outside the Sabeel Organization: its costs are not covered by the Sabeel credits, and other developers have no access to it except through CI | **Open** (owner question, CR-3 §7 Q-2) | M1 (dev bootstrap), M16.6 | — |
-| G-15 | The repo has no GitHub remote. CI, the OIDC trust policies (which name the repo) and the manual prod approval depend on where it lives. On GitHub Free, Pro and Team, environment required reviewers work only in public repos | **Open** (owner question, CR-3 §7 Q-3) | M0.6, M1.1, M16.1 | — |
-| G-16 | The dev account still holds the old experiments (checked 2026-12-05): the SAM bootstrap stack and bucket, `dev-sabeel-content`, an Elastic Beanstalk bucket, 5 Lambdas, the `ProjectLauncherAPI` REST API, an EventBridge connection and its secret, the `Bill_Watch` alarm and 19 IAM roles | **Open** (owner question, CR-3 §7 Q-4) | First dev apply | — |
+| G-14 | The dev account (851725288046) is the only account of a personal AWS Organization, outside the Sabeel Organization: its costs are not covered by the Sabeel credits, and other developers have no access to it except through CI | **Resolved** (CR-3 P3-9) | M1 (dev bootstrap), M16.6 | Keep the dev account for now; developers use it through `preview.yml` |
+| G-15 | The repo has no GitHub remote. CI, the OIDC trust policies (which name the repo) and the manual prod approval depend on where it lives. On GitHub Free, Pro and Team, environment required reviewers work only in public repos | **Partly resolved**: repo is `Saher-Anwar/Sabeel-V2`, private (P3-10). The prod approval mechanism is open (CR-3 §7 Q-5) | M0.6, M1.1, M16.1 | — |
+| G-16 | The dev account still holds the old experiments (checked 2026-12-05): the SAM bootstrap stack and bucket, `dev-sabeel-content`, an Elastic Beanstalk bucket, 5 Lambdas, the `ProjectLauncherAPI` REST API, an EventBridge connection and its secret, the `Bill_Watch` alarm and 19 IAM roles | **Resolved**: deleted 2026-12-05, `Bill_Watch` kept (CR-3 P3-11, §2.6) | First dev apply | — |
