@@ -12,10 +12,11 @@ GITLEAKS_IMAGE ?= ghcr.io/gitleaks/gitleaks:v8.30.1
 # checkov and its dependency tree stay out of uv.lock; uvx runs it in an isolated, pinned environment.
 CHECKOV_VERSION ?= 3.3.28
 TFLINT_CONFIG := $(CURDIR)/infra/.tflint.hcl
-# Folders that hold Terraform code (empty until M1).
+# Folders that hold Terraform code, and those with `terraform test` files (tests/*.tftest.hcl).
 TF_DIRS = $(shell find infra -name '*.tf' -not -path '*/.terraform/*' -printf '%h\n' 2>/dev/null | sort -u)
+TF_TEST_DIRS = $(shell find infra -name '*.tftest.hcl' -not -path '*/.terraform/*' -printf '%h\n' 2>/dev/null | sed 's|/tests$$||' | sort -u)
 
-.PHONY: help sync format lint secrets test coverage tf build up down openapi audit ci clean
+.PHONY: help sync format lint secrets test coverage tf tf-boundaries build up down openapi audit ci clean
 
 help: ## list the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -55,15 +56,23 @@ coverage: ## coverage gates per package (07 §5)
 	$(RUN) coverage report --include='app/entrypoints/auth_triggers.py' --fail-under=100
 	$(RUN) coverage report --fail-under=92
 
-tf: ## stage 3, infra: fmt, validate, tflint, checkov (empty until M1)
+tf: ## stage 3, infra: fmt, validate, terraform test (mocked, no AWS), tflint, checkov (T-TF-01, T-TF-02, T-TF-04)
 	terraform fmt -check -recursive infra
 	@for dir in $(TF_DIRS); do \
 	  echo "== validate $$dir"; \
 	  terraform -chdir="$$dir" init -backend=false -input=false >/dev/null && terraform -chdir="$$dir" validate || exit 1; \
 	done
+	@for dir in $(TF_TEST_DIRS); do \
+	  echo "== test $$dir"; \
+	  terraform -chdir="$$dir" test -no-color || exit 1; \
+	done
 	tflint --init --config "$(TFLINT_CONFIG)"
 	tflint --config "$(TFLINT_CONFIG)" --recursive
 	uvx --python 3.13 --from checkov==$(CHECKOV_VERSION) checkov --config-file infra/.checkov.yaml
+
+tf-boundaries: ## T-TF-07: simulate the deploy-role boundaries (needs dev-account AWS credentials; writes nothing)
+	$(RUN) python -m scripts.tf_boundary_check --account dev
+	$(RUN) python -m scripts.tf_boundary_check --account legacy
 
 build: ## stage 4: the Lambda zip in the arm64 container, with its sha256 (dist/)
 	scripts/build_zip.sh
