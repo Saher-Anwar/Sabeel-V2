@@ -1,6 +1,6 @@
 # CR-3: Environments and Phase 3 gaps
 
-**Date:** 2026-12-05. **Status:** accepted by the owner. One item in §7 is still open.
+**Date:** 2026-12-05. **Status:** accepted by the owner (P3-1 – P3-12). Nothing is open.
 **Why:** the Phase 3 setup found 13 gaps between the design and the new repo
 ([../build/backlog.md](../build/backlog.md) §Gaps, G-1 – G-13). This change request records the owner's answers and
 the design changes they cause. The binding docs (00 – 09) were edited to match. §6 lists every edit.
@@ -22,6 +22,7 @@ answers of `../current/08-answers.md`.
 | P3-8 | The test fixtures assume two schools. Rewrite them or drop the checks? | **Rewrite** around the 3 Stripe accounts: `three_accounts`, `other-accounts-untouched`, accounts by purpose (07 §2, T-FR-24, T-CON-09). | G-2 |
 | P3-9 | The dev account is a personal, standalone AWS account outside the Sabeel Organization. Keep it? | **Keep it for now.** Developers use it only through `preview.yml`. Moving later means redoing the dev bootstrap; dev stacks are disposable. | G-14 |
 | P3-10 | Where does the repo live? | **`github.com/Saher-Anwar/Sabeel-V2`**, private, under a personal GitHub account. The OIDC trust policies name this repo. | G-15 |
+| P3-12 | How does the manual approval before prod work (ADR-09)? | **The repo is public**, so the GitHub environment `production` uses required reviewers as designed. The owner may make the repo private later; on GitHub Free, Pro or Team the gate then stops working and needs a new decision (a CR) before the next prod deploy. Secrets stay in GitHub secrets and Secrets Manager, never in the repo. | G-15 |
 | P3-11 | Who deletes the old experiments in the dev account? | **Claude, without asking, everything except the `Bill_Watch` alarm.** Done 2026-12-05 (§2.6). | G-16 |
 
 ## 2. Environments (G-1, G-9, G-11)
@@ -138,11 +139,11 @@ G-12 (the Security, Migration and runbook docs) stays as planned in milestone M1
 
 ## 7. Still open
 
-Q-1 to Q-4 were answered as P3-8 to P3-11. One question remains (backlog G-15):
+Q-1 to Q-5 were answered as P3-8 to P3-12. Nothing is open.
 
-| # | Question | Blocks |
-|---|---|---|
-| Q-5 (G-15) | The repo is private under a personal GitHub account. On GitHub Free, Pro and Team, environment required reviewers work only in public repos, so the manual approval before prod (ADR-09) needs another mechanism or plan | M16.1 |
+**Risk noted with P3-12:** `docs/current/` (Phase 1) describes weaknesses of the legacy system, which stays live until
+cutover. These include the unauthenticated routes that return live Stripe keys (ARC-1, STR-1) and the live API
+address. With the repo public, anyone can read them. Owner actions 6 and 7 below address it.
 
 ## 8. Owner actions
 
@@ -151,3 +152,7 @@ Q-1 to Q-4 were answered as P3-8 to P3-11. One question remains (backlog G-15):
 3. Apply `infra/global/bootstrap` once in the legacy account when M1 has built it (§2.3).
 4. Raise, or approve raising, the dev account's Lambda quota (§2.4).
 5. Optional: point `Bill_Watch` at an SNS topic with your email, or it stays silent (§2.6).
+6. Block the legacy routes `GET /v1/payment-accounts` and `GET /v1/payment-account/{accountName}`, then roll the three
+   live Stripe secret keys and webhook secrets and check the Stripe logs (risk under §7).
+7. While the repo is public: in the repo's Actions settings, require approval before workflows from outside
+   contributors run, and create the `production` environment with required reviewers.
