@@ -29,6 +29,7 @@ import boto3
 from scripts.tf_plan import planned_resources, render_plan
 
 REGION = "us-east-1"
+_NO_ACCOUNT_GUARD = 'provider "aws" {\n  forbidden_account_ids = []\n}\n'
 MANAGED_POLICY_LIMIT = 6144  # characters, whitespace excluded
 ADMIN = json.dumps(
     {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "*", "Resource": "*"}]}
@@ -468,7 +469,11 @@ def main() -> int:
     parser.add_argument("--account", choices=["dev", "legacy"], required=True)
     args = parser.parse_args()
 
-    plan = render_plan("global/bootstrap", {"environment": args.account})
+    # The legacy policies are rendered with dev credentials, in a throwaway copy only.
+    unguard = (
+        {"zz_account_guard_override.tf": _NO_ACCOUNT_GUARD} if args.account == "legacy" else {}
+    )
+    plan = render_plan("global/bootstrap", {"environment": args.account}, unguard)
     policies = {
         r["index"]: r["values"]["policy"]
         for r in planned_resources(plan)

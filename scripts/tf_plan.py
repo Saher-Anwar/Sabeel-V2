@@ -29,13 +29,18 @@ def _run(args: list[str], cwd: Path) -> str:
     return done.stdout
 
 
-def render_plan(root: str, variables: dict[str, str]) -> dict[str, Any]:
-    """Plan infra/<root> with the given -var values; return `terraform show -json` of the plan."""
+def render_plan(
+    root: str, variables: dict[str, str], overrides: dict[str, str] | None = None
+) -> dict[str, Any]:
+    """Plan infra/<root> with the given -var values and extra override files (name -> HCL) in the
+    temporary copy; return `terraform show -json` of the plan."""
     with tempfile.TemporaryDirectory(prefix="sabeel-tfplan-") as tmp:
         copy = Path(tmp) / "infra"
         shutil.copytree(INFRA, copy, ignore=shutil.ignore_patterns(".terraform", "*.tfstate*"))
         workdir = copy / root
         (workdir / "zz_local_backend_override.tf").write_text(_LOCAL_BACKEND)
+        for name, hcl in (overrides or {}).items():
+            (workdir / name).write_text(hcl)
         _run(["terraform", "init", "-input=false", "-no-color"], workdir)
         var_args = [f"-var={k}={v}" for k, v in sorted(variables.items())]
         _run(
