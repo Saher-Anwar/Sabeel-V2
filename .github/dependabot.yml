@@ -1,0 +1,31 @@
+# uv, GitHub Actions and Terraform providers (06 §1). Python dependencies are grouped so one weekly
+# PR carries the patch and minor updates; `stripe` is pinned exactly and is bumped by hand, because
+# its built-in API version must equal ADR-06 b (03 D-2) and scripts/check_stripe_version.py says so.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: stripe
+    groups:
+      python-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # Terraform roots and modules (empty until M1: there is nothing to match yet).
+  - package-ecosystem: terraform
+    directories:
+      - /infra/global/*
+      - /infra/envs/*
+      - /infra/modules/*
+    schedule:
+      interval: weekly

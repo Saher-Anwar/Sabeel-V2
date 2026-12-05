@@ -1,0 +1,17 @@
+# checkov (01 §10, 07 T-TF-04): fails on any finding that is not skipped.
+# Run from the repository root: `checkov --config-file infra/.checkov.yaml` (see `make tf`).
+#
+# There is deliberately NO skip list here. The only allowed skips (01 §10) are written next to the
+# resource they excuse, as `#checkov:skip=CKV_AWS_xxx: <reason>` comments, so a skip is reviewed with
+# the code it affects:
+#   - the `public-media` bucket's public read (01 A-15)
+#   - no WAF on the HTTP API (01 A-11)
+#   - no CMK on SQS and log groups (01 A-10)
+#   - a single NAT (01 A-8)
+directory:
+  - infra
+framework:
+  - terraform
+download-external-modules: false
+compact: true
+quiet: true

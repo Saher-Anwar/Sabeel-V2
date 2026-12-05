@@ -1,0 +1,88 @@
+# Thin aliases (06 §1): the same commands run locally, in pre-commit and in CI.
+#   make lint | test | build | up | down      and: tf | ci | format | openapi | audit | help
+.DEFAULT_GOAL := help
+SHELL := /bin/bash
+
+# A virtualenv activated in your shell is not the project's: uv would warn about it on every call.
+unexport VIRTUAL_ENV
+
+UV ?= uv
+RUN := $(UV) run --frozen
+GITLEAKS_IMAGE ?= ghcr.io/gitleaks/gitleaks:v8.30.1
+# checkov and its dependency tree stay out of uv.lock; uvx runs it in an isolated, pinned environment.
+CHECKOV_VERSION ?= 3.3.28
+TFLINT_CONFIG := $(CURDIR)/infra/.tflint.hcl
+# Folders that hold Terraform code (empty until M1).
+TF_DIRS = $(shell find infra -name '*.tf' -not -path '*/.terraform/*' -printf '%h\n' 2>/dev/null | sort -u)
+
+.PHONY: help sync format lint secrets test coverage tf build up down openapi audit ci clean
+
+help: ## list the targets
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
+
+sync: ## install the pinned dependencies (uv sync --frozen)
+	$(UV) sync --frozen
+
+format: ## format and apply safe lint fixes
+	$(RUN) ruff format .
+	$(RUN) ruff check --fix .
+
+lint: secrets ## stage 1, static: ruff, format check, mypy, import-linter, lock check, openapi diff, gitleaks
+	$(RUN) ruff check .
+	$(RUN) ruff format --check .
+	$(RUN) mypy
+	$(RUN) lint-imports
+	$(UV) lock --check
+	$(RUN) python -m scripts.export_openapi --check
+
+secrets: ## gitleaks over the committed git history (needs Docker; pre-commit covers staged files)
+	docker run --rm -v "$(CURDIR):/repo" $(GITLEAKS_IMAGE) git /repo --no-banner --redact
+
+test: ## stage 2: every pytest level (unit, property, integration, contract, system smoke, load smoke) + coverage gates
+	$(RUN) coverage erase
+	$(RUN) pytest --cov --cov-report=
+	$(MAKE) coverage
+
+# Per-package thresholds of 07 §5 are separate `coverage report` calls, because coverage.py has one gate.
+# `--fail-under` is checked against the combined line + branch figure, so a branch-only shortfall is not
+# gated on its own; see docs/build/progress.md (M0 notes).
+coverage: ## coverage gates per package (07 §5)
+	$(RUN) coverage report --include='app/domain/**' --fail-under=100
+	$(RUN) coverage report --include='app/domain/payments/**,app/services/payments/**,app/adapters/stripe/**,app/services/_idempotent.py,app/workers/outbox.py' --fail-under=95
+	$(RUN) coverage report --include='app/services/**,app/workers/**' --fail-under=90
+	$(RUN) coverage report --include='app/api/**' --fail-under=90
+	$(RUN) coverage report --include='app/db/**,app/repositories/**' --fail-under=90
+	$(RUN) coverage report --include='app/entrypoints/auth_triggers.py' --fail-under=100
+	$(RUN) coverage report --fail-under=92
+
+tf: ## stage 3, infra: fmt, validate, tflint, checkov (empty until M1)
+	terraform fmt -check -recursive infra
+	@for dir in $(TF_DIRS); do \
+	  echo "== validate $$dir"; \
+	  terraform -chdir="$$dir" init -backend=false -input=false >/dev/null && terraform -chdir="$$dir" validate || exit 1; \
+	done
+	tflint --init --config "$(TFLINT_CONFIG)"
+	tflint --config "$(TFLINT_CONFIG)" --recursive
+	uvx --python 3.13 --from checkov==$(CHECKOV_VERSION) checkov --config-file infra/.checkov.yaml
+
+build: ## stage 4: the Lambda zip in the arm64 container, with its sha256 (dist/)
+	scripts/build_zip.sh
+
+up: ## start the local stack: postgres, api, worker (add COMPOSE_PROFILES=stripe-cli,aws for the optional services)
+	docker compose up -d --build --wait
+
+down: ## stop the local stack and delete its volumes
+	docker compose down -v
+
+openapi: ## regenerate openapi.json
+	$(RUN) python -m scripts.export_openapi
+
+audit: ## pip-audit over the runtime dependencies
+	mkdir -p dist
+	$(UV) export --frozen --no-emit-project --only-group runtime --format requirements-txt --output-file dist/runtime-requirements.txt
+	$(RUN) pip-audit --requirement dist/runtime-requirements.txt --require-hashes --disable-pip
+
+ci: lint tf test build ## everything the PR pipeline runs, in order
+
+clean: ## remove build output and caches
+	rm -rf dist .coverage .coverage.* htmlcov .mypy_cache .ruff_cache .pytest_cache .hypothesis

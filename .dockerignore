@@ -1,0 +1,16 @@
+.git
+.venv
+**/__pycache__
+.mypy_cache
+.ruff_cache
+.pytest_cache
+.hypothesis
+.coverage*
+htmlcov
+dist
+# Never bake local secrets or Terraform state into an image
+.env*
+!.env.example
+.claude
+**/.terraform
+*.tfstate*

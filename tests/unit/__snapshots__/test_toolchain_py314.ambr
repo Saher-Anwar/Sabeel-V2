@@ -1,0 +1,10 @@
+# serializer version: 1
+# name: test_syrupy_snapshot
+  dict({
+    'locales': list([
+      'en',
+      'ar',
+    ]),
+    'template': 'receipt',
+  })
+# ---

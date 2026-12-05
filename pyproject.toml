@@ -1,0 +1,314 @@
+[project]
+name = "sabeel"
+version = "0.0.0"
+description = "Sabeel backend: one Python package, one Lambda zip, five entrypoints (06 B-1)."
+readme = "README.md"
+requires-python = ">=3.14,<3.15"
+# The project has no dependencies of its own: they live in the groups below so the Lambda
+# zip can be built from `runtime` alone (`uv sync --frozen --only-group runtime`, 06 §3).
+dependencies = []
+
+[dependency-groups]
+# Everything the deployed zip contains. `stripe` is pinned exactly: its built-in API version must
+# equal ADR-06 b (2026-10-28.endive); 17.0.0 is the release that ships it (03 D-2, verified in M0).
+runtime = [
+    "aws-lambda-powertools>=3.0",
+    "alembic>=1.14",
+    "boto3>=1.35",
+    "fastapi>=0.115",
+    "jinja2>=3.1",
+    "mangum>=0.22",
+    "psycopg[binary]>=3.2",
+    "pydantic>=2.10",
+    "pydantic-settings>=2.7",
+    "sqlalchemy>=2.0",
+    "stripe==17.0.0",
+]
+# Developer and CI tooling, never shipped.
+dev = [
+    "import-linter>=2.1",
+    "mypy>=1.14",
+    "pip-audit>=2.7",
+    "pre-commit>=4.0",
+    "ruff>=0.9",
+    "uvicorn[standard]>=0.34",
+]
+# Test tooling (07 §1). Versions on Python 3.14 are recorded in docs/build/progress.md (07 T-R4).
+test = [
+    "faker>=33",
+    "httpx>=0.28",
+    "hypothesis>=6.120",
+    "moto[cognitoidp,s3,secretsmanager,ses,sqs]>=5.0",
+    "mutmut>=3.0",
+    "pytest>=8.3",
+    "pytest-asyncio>=0.25",
+    "pytest-cov>=6.0",
+    "pytest-randomly>=3.16",
+    "pytest-xdist>=3.6",
+    "pyyaml>=6.0",
+    "schemathesis>=4.0",
+    "syrupy>=4.8",
+    "testcontainers[postgres]>=4.9",
+    "time-machine>=2.16",
+    "types-pyyaml>=6.0",
+]
+
+[tool.uv]
+# An application, not a library: `app/` is run from the repository root (and copied into the zip).
+package = false
+default-groups = ["runtime", "dev", "test"]
+
+# ---------------------------------------------------------------------------------------------
+# ruff (06 §5): lint + format. DTZ and TID back the layering and clock rules.
+# ---------------------------------------------------------------------------------------------
+[tool.ruff]
+target-version = "py314"
+line-length = 100
+src = ["app", "tests", "scripts", "migrations"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "ASYNC", "PT", "SIM", "RUF", "DTZ", "T20", "TID"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+# Relative imports hide the layer a module comes from (import-linter reads absolute names).
+ban-relative-imports = "all"
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"stripe".msg = "Only app/adapters/stripe may import stripe (ADR-06 c, 06 §2.1)."
+"stripe.api_key".msg = "Never set a global Stripe key: the gateway builds one client per key role (06 §2.4)."
+"datetime.datetime.now".msg = "Time comes from the Clock port, never datetime.now() (06 §2.1)."
+"datetime.datetime.utcnow".msg = "Time comes from the Clock port, never datetime.utcnow() (06 §2.1)."
+# `print` is banned by the T20 rules selected above (ruff's banned-api cannot match the builtin).
+
+[tool.ruff.lint.per-file-ignores]
+# The one adapter allowed to import stripe (06 §5). Ruff cannot ignore single banned-api entries, so the
+# datetime.now ban is lifted here too; DTZ and the import-linter contracts still apply.
+"app/adapters/stripe/**" = ["TID251"]
+# TODO(M2): the Clock adapter is not in the 06 §1 tree. When it lands, add its path here for TID251 (datetime.now).
+"tests/**" = [
+    "S101",    # assert is the point of a test
+    "S105",    # fixture passwords for the throwaway test database
+    "S106",
+    "S311",    # random for test data, seeded
+    "S603",    # subprocess calls run our own tooling with fixed arguments
+    "S607",
+]
+"scripts/**" = [
+    "T201",    # command-line tools write to stdout
+    "TID251",
+]
+
+[tool.ruff.format]
+quote-style = "double"
+
+# ---------------------------------------------------------------------------------------------
+# mypy: strict on app/, looser on tests (06 §5).
+# ---------------------------------------------------------------------------------------------
+[tool.mypy]
+python_version = "3.14"
+strict = true
+plugins = ["pydantic.mypy"]
+files = ["app", "scripts", "tests"]
+mypy_path = "."
+explicit_package_bases = true
+namespace_packages = true
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+[[tool.mypy.overrides]]
+module = ["tests.*", "scripts.*"]
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_untyped_decorators = false
+check_untyped_defs = true
+
+[[tool.mypy.overrides]]
+# No type information is published for these.
+module = ["testcontainers.*", "mutmut.*", "time_machine.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# boto3 ships no types. The adapters (M7, M13) add boto3-stubs for the services they call; until then
+# nothing in app/ imports boto3, and the tests treat clients as Any.
+module = ["boto3.*", "botocore.*"]
+ignore_missing_imports = true
+
+# ---------------------------------------------------------------------------------------------
+# pytest (07 §1, §2)
+# ---------------------------------------------------------------------------------------------
+[tool.pytest.ini_options]
+minversion = "8.3"
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "--strict-markers --strict-config -ra"
+asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = ["error"]
+markers = [
+    "unit: one module, no network, no database, no Docker (07 §3). Applied by directory.",
+    "property: Hypothesis properties, no I/O (07 §1). Applied by directory.",
+    "integration: real PostgreSQL via Testcontainers, in-process AWS (moto) (07 §3). Applied by directory.",
+    "contract: the public OpenAPI promise and Stripe's thin events (07 §3). Applied by directory.",
+    "system: the whole stack, local compose or deployed staging (07 §3). Applied by directory.",
+    "load: k6 load tests (07 §3). Applied by directory.",
+    "tid(id): the Test ID of 07 §4 this test implements, e.g. tid('T-ARC-01'). The id must exist in 07 §4.",
+]
+
+# ---------------------------------------------------------------------------------------------
+# coverage (07 §5). Per-package thresholds are separate `coverage report --fail-under` calls in the Makefile.
+# ---------------------------------------------------------------------------------------------
+[tool.coverage.run]
+branch = true
+source = ["app"]
+parallel = true
+concurrency = ["thread", "multiprocessing"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+    "\\.\\.\\.$",
+]
+
+# ---------------------------------------------------------------------------------------------
+# mutmut (07 T-7, §5): the payment and idempotency code only, so the nightly run finishes.
+# ---------------------------------------------------------------------------------------------
+[tool.mutmut]
+paths_to_mutate = [
+    "app/domain/payments/",
+    "app/services/payments/",
+    "app/adapters/stripe/",
+    "app/services/_idempotent.py",
+    "app/workers/outbox.py",
+]
+tests_dir = ["tests/unit/", "tests/property/"]
+
+# ---------------------------------------------------------------------------------------------
+# import-linter: the contracts of 06 §2.1 (B-3). `app.settings` and `app.observability` are shared
+# kernel, outside the layering; `domain` is the only package that may not see them.
+# ---------------------------------------------------------------------------------------------
+[tool.importlinter]
+root_package = "app"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "domain is pure: standard library only"
+type = "forbidden"
+source_modules = ["app.domain"]
+forbidden_modules = [
+    "sqlalchemy", "pydantic", "pydantic_settings", "fastapi", "starlette", "boto3", "botocore",
+    "stripe", "psycopg", "alembic", "mangum", "aws_lambda_powertools", "jinja2",
+    "app.api", "app.workers", "app.services", "app.repositories", "app.db", "app.adapters",
+    "app.entrypoints", "app.bootstrap", "app.main", "app.settings", "app.observability",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "layers: entrypoints > bootstrap > api | workers > services > repositories > db > domain"
+type = "layers"
+layers = [
+    "app.entrypoints",
+    "app.bootstrap",
+    "app.api | app.workers",
+    "app.services",
+    "app.repositories",
+    "app.db",
+    "app.domain",
+]
+
+[[tool.importlinter.contracts]]
+name = "adapters sit beside services: bootstrap > adapters > domain"
+type = "layers"
+layers = ["app.bootstrap", "app.adapters", "app.domain"]
+
+[[tool.importlinter.contracts]]
+name = "repositories and db: no upward or external-system imports"
+type = "forbidden"
+source_modules = ["app.repositories", "app.db"]
+forbidden_modules = [
+    "app.services", "app.api", "app.workers", "app.adapters", "boto3", "botocore", "stripe",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "adapters: ports only, never the business layers"
+type = "forbidden"
+source_modules = ["app.adapters"]
+forbidden_modules = [
+    "app.repositories", "app.db", "app.services", "app.api", "app.workers",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "services: external systems only through ports"
+type = "forbidden"
+source_modules = ["app.services"]
+forbidden_modules = [
+    "fastapi", "starlette", "sqlalchemy", "boto3", "botocore", "stripe", "app.adapters",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "api and workers: through services, not around them"
+type = "forbidden"
+source_modules = ["app.api", "app.workers"]
+forbidden_modules = ["app.repositories", "app.db", "app.adapters"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "workers do not use the HTTP framework"
+type = "forbidden"
+source_modules = ["app.workers"]
+forbidden_modules = ["fastapi", "starlette", "mangum"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "nothing below the entrypoints imports the wiring"
+type = "forbidden"
+source_modules = [
+    "app.domain", "app.db", "app.repositories", "app.services", "app.adapters", "app.api",
+    "app.workers",
+]
+forbidden_modules = ["app.main", "app.bootstrap", "app.entrypoints"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "stripe is importable only in app.adapters.stripe (ADR-06 c)"
+type = "forbidden"
+source_modules = ["app"]
+forbidden_modules = ["stripe"]
+ignore_imports = ["app.adapters.stripe.** -> stripe"]
+# No module of the adapter imports stripe yet (M7); the exception must not be an error until then.
+unmatched_ignore_imports_alerting = "none"
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "adapters never use another adapter's SDK"
+type = "forbidden"
+source_modules = ["app.adapters.stripe"]
+forbidden_modules = ["boto3", "botocore"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "aws adapters never use stripe"
+type = "forbidden"
+source_modules = ["app.adapters.aws"]
+forbidden_modules = ["stripe"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "auth_triggers: boto3 and the standard library only (no DB, no FastAPI)"
+type = "forbidden"
+source_modules = ["app.entrypoints.auth_triggers"]
+forbidden_modules = [
+    "sqlalchemy", "psycopg", "pydantic", "pydantic_settings", "fastapi", "starlette", "mangum",
+    "stripe", "aws_lambda_powertools", "alembic", "jinja2",
+    "app.api", "app.workers", "app.services", "app.repositories", "app.db", "app.adapters",
+    "app.domain", "app.bootstrap", "app.main", "app.settings", "app.observability",
+]
+allow_indirect_imports = true

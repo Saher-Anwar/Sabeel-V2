@@ -1,0 +1,25 @@
+# Payments, infrastructure and migrations need a second reviewer (06 §1). Until a second maintainer
+# exists, the repository owner is the only code owner, so these paths still require the owner's review.
+# Add a second handle to each line when the team grows.
+*                                  @Saher-Anwar
+
+# Payments (07 §5 "Payments" scope)
+/app/domain/payments/              @Saher-Anwar
+/app/services/payments/            @Saher-Anwar
+/app/services/_idempotent.py       @Saher-Anwar
+/app/adapters/stripe/              @Saher-Anwar
+/app/workers/outbox.py             @Saher-Anwar
+
+# Schema
+/migrations/                       @Saher-Anwar
+/app/db/                           @Saher-Anwar
+
+# Infrastructure, pipelines and the rules the agent works under
+/infra/                            @Saher-Anwar
+/docker/                           @Saher-Anwar
+/.github/                          @Saher-Anwar
+/.claude/                          @Saher-Anwar
+/CLAUDE.md                         @Saher-Anwar
+
+# The design is binding (CLAUDE.md): changes go through a change request
+/docs/proposed/                    @Saher-Anwar
