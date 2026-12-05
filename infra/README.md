@@ -42,10 +42,15 @@ The bootstrap's state goes into the bucket it creates, so the first apply uses l
 cd infra/global/bootstrap
 printf 'terraform {\n  backend "local" {}\n}\n' > local_backend_override.tf   # git-ignored (*_override.tf)
 terraform init
-terraform apply -var environment=dev        # legacy account: -var environment=legacy (the owner)
-rm local_backend_override.tf
-terraform init -migrate-state -backend-config="bucket=$(terraform output -raw state_bucket_name)"
+terraform plan -var environment=dev -out=tfplan   # legacy account: -var environment=legacy (the owner)
+terraform apply tfplan
+BUCKET=$(terraform output -raw state_bucket_name)  # read it while the local state is still the backend
+rm local_backend_override.tf tfplan
+terraform init -migrate-state -backend-config="bucket=$BUCKET"
 ```
+
+The legacy account is bootstrapped from a fresh clone of `main`, so its state never mixes with the dev
+account's `.terraform/` directory.
 
 Dev account only: `TF_VAR_budget_alert_emails='["you@example.org"]'` adds e-mail alerts to the account budget.
 
