@@ -18,7 +18,7 @@ Decisions summary (from 00; requirement IDs per row are there):
 | 6 | Stripe access | 2 restricted org keys + `Stripe-Context`; no Connect | No per-account secret |
 | 7 | Tenancy | One school, no tenant column; account registry by purpose; 6 account isolation layers | No flow acts on another purpose's account |
 | 8 | Auth | Cognito, access tokens, Postgres RBAC with admin-built roles; guests give one-time donations through a public route with a bot check (08 P2-14) | Immediate revocation |
-| 9 | Envs, CI | staging + prod as two deployments in the existing AWS account (08 P2-25), us-east-1, no second region (08 P2-23), Terraform, GitHub Actions + OIDC | Per-env names and IAM boundaries |
+| 9 | Envs, CI | staging + prod as two deployments in the existing AWS account (08 P2-25), changed only by CI; on-demand per-developer dev stacks in a separate dev account (CR-3); us-east-1, no second region (08 P2-23), Terraform, GitHub Actions + OIDC | Per-env names and IAM boundaries |
 | 10 | Repo | One repo: app, infra, migrations, tests | One PR per change |
 | 11 | Consistency | Row locks, outbox, Stripe keys, event dedup | Money outside transactions |
 | 12 | Cutover | Big-bang, rehearsed twice; ETL; lazy Cognito migration | Tiny data, one client |
@@ -142,7 +142,7 @@ One PostgreSQL 18 schema of 60 tables, with a foreign key for every relationship
 
 ## 5. API
 
-REST + JSON at `https://api.<domain>/v1`. Paths use plural kebab-case nouns, and actions are `POST /{id}/{verb}`; staff routes sit under `/school/…` (one school, 08 P2-7) and org administration under `/admin/…`. Every POST needs an `Idempotency-Key`, and Stripe writes return 202. Errors use RFC 9457 and lists use cursors. 9 routes are public; every other route needs a Postgres permission (deny by default). Specification and the mapping of all 179 legacy methods: [02-api.md](02-api.md).
+REST + JSON at `https://api.<domain>/v1`. Paths use plural kebab-case nouns, and actions are `POST /{id}/{verb}`; staff routes sit under `/school/…` (one school, 08 P2-7) and org administration under `/admin/…`. Every POST needs an `Idempotency-Key`, and Stripe writes return 202. Errors use RFC 9457 and lists use cursors. 11 routes are public (02 §2); every other route needs a Postgres permission (deny by default). Specification and the mapping of all 179 legacy methods: [02-api.md](02-api.md).
 
 ## 6. Stripe
 
@@ -218,7 +218,7 @@ Expected results are generated from the specs (permission table, state diagrams,
 | Phase | Delivers | Exit gate |
 |---|---|---|
 | 0 Prerequisites | Lambda quota 10 → 1,000 in the existing account (00 R-4); cost-allocation tags activated by the payer admin; sandboxes (OQ-5 and OQ-8 decided, 08 P2-1, P2-4) | Quota, tags and sandboxes ready |
-| 1 Foundation | Legacy files removed from `sabeel-v2` first (08 P2-46), repo scaffold, CI, Terraform bootstrap, network, KMS, secrets, SNS, budgets | Clean `plan` |
+| 1 Foundation | Repo scaffold (new repo, CR-3; no legacy files to remove), CI, dev account bootstrap, Terraform bootstrap, network, KMS, secrets, SNS, budgets | Clean `plan` |
 | 2 Data | RDS, Alembic baseline, roles and grants, ETL dry run | T-MIG-01 – 05 |
 | 3 API | HTTP API, Cognito, RBAC, non-payment routes, idempotency | T-AUZ, T-TEN, T-API |
 | 4 Payments | Adapter, registry, outbox, destination, money flows, reconciliation | T-STR, T-PERM; ops runbooks, the Security doc and the Migration doc written and approved (08 P2-50) |

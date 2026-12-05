@@ -8,8 +8,9 @@ Status values: `not started` · `in progress` · `blocked` · `done`.
 | Milestone | Status | Branch | Notes |
 |---|---|---|---|
 | Setup | done | `main` | 2026-12-05: preflight passed (AWS dev account 851725288046, not prod; Stripe test keys only, live keys of the old repo's MCP servers accepted as out of scope by the owner). `.claude/settings.json` + guard hook, `.gitignore`, CLAUDE.md Phase 3 section, backlog, this file |
-| M0 Scaffold, tooling & CI | not started | `milestone/m0-scaffold` | |
-| M1 Terraform foundation | blocked | `milestone/m1-terraform-foundation` | Needs the G-1 change request (dev environment, `infra/` path) and G-11 (dev Lambda quota 10) |
+| CR-3 Environments & gap fixes | in progress (owner review) | `docs/cr-3-environments` | 2026-12-05: [CR-3](../proposed/cr-3-environments.md) records owner answers P3-1 – P3-7 (dev stacks, CI-only staging/prod, 4 sandbox accounts, new repo, OQ-6) and fixes G-1, G-3 – G-9, G-11, G-13 across 00, 01, 06, 07, 08, 09, CLAUDE.md, the guard hook and the backlog. Open: G-2, G-14, G-15, G-16 |
+| M0 Scaffold, tooling & CI | not started | `milestone/m0-scaffold` | CI needs a GitHub repo (G-15); test fixtures wait on G-2 |
+| M1 Terraform foundation | not started | `milestone/m1-terraform-foundation` | G-1 resolved by CR-3 (`infra/envs/dev`). First dev apply waits on G-14 (dev account) and G-16 (old experiments deleted); OIDC trust waits on G-15 |
 | M2 Data layer & migrations | not started | `milestone/m2-data-layer` | |
 | M3 API skeleton, auth & RBAC | not started | `milestone/m3-api-auth-rbac` | |
 | M4 Async backbone | not started | `milestone/m4-async-backbone` | |
@@ -24,6 +25,6 @@ Status values: `not started` · `in progress` · `blocked` · `done`.
 | M13 Notifications | not started | `milestone/m13-notifications` | |
 | M14 Observability, alerts & audit | not started | `milestone/m14-observability` | |
 | M15 Retention & privacy | not started | `milestone/m15-retention` | |
-| M16 Delivery pipeline & environments | not started | `milestone/m16-delivery` | Staging/prod via CI with approval only (G-9) |
+| M16 Delivery pipeline & environments | not started | `milestone/m16-delivery` | Staging/prod via CI only (CR-3 P3-2); the approval step depends on G-15; adds `preview.yml` for dev stacks |
 | M17 System, load & security tests | not started | `milestone/m17-system-tests` | |
 | M18 Data migration & cutover | not started | `milestone/m18-cutover` | |

@@ -25,7 +25,7 @@ Skills used: wshobson `async-python-patterns`, `python-testing-patterns`, `uv-pa
 ## 1. Repository tree
 
 ```
-sabeel/                                   # branch sabeel-v2, one repo (ADR-10)
+sabeel/                                   # one repo, the new Sabeel-V2 repo (ADR-10, CR-3)
 ├── pyproject.toml                        # metadata, uv dependency groups (runtime | dev | test), ruff, mypy, pytest, coverage, mutmut, import-linter contracts
 ├── uv.lock                               # exact versions; `stripe` pinned so its built-in API version equals ADR-06 b
 ├── .python-version                       # 3.14
@@ -92,7 +92,7 @@ sabeel/                                   # branch sabeel-v2, one repo (ADR-10)
     └── dependabot.yml                    # uv, GitHub Actions, Terraform providers
 ```
 
-The legacy top-level `tests/`, `scripts/`, `pyproject.toml`, `template.yaml` and the per-function directories use the same paths. They are removed from `sabeel-v2` in one commit before the first scaffold commit (`main` and git history keep them; owner, 08 P2-46).
+The legacy top-level `tests/`, `scripts/`, `pyproject.toml`, `template.yaml` and the per-function directories use the same paths. They are removed from `sabeel-v2` in one commit before the first scaffold commit (`main` and git history keep them; owner, 08 P2-46). (Not applicable since CR-3: the system is built in a new repo that has no legacy files.)
 
 ## 2. Layering and cross-cutting structure
 
@@ -177,7 +177,7 @@ approve_application(cmd, idem, actor):
 | Item | Rule |
 |---|---|
 | `Settings` | pydantic-settings, `frozen=True`, read once from env vars `SABEEL_*`, validated at import so a bad deploy fails at cold start. Contains **no secret values** |
-| `ENVIRONMENT` | `local`, `ci`, `staging`, `prod`. It derives `livemode` (true only in `prod`), the DB auth mode, and the Stripe org key mode |
+| `ENVIRONMENT` | `local`, `ci`, `dev` (on-demand dev stacks, CR-3), `staging`, `prod`. It derives `livemode` (true only in `prod`), the DB auth mode, and the Stripe org key mode |
 | Validators | `prod` and `staging` require `db_auth = iam` and reject password auth. Any env value that matches `sk_`, `rk_` or `whsec_` aborts startup (a guard for ADR-14) |
 | Plain config | Region, queue name → URL map (`SABEEL_QUEUES`, JSON from Terraform), bucket names, secret names, DB host and user, the front-end origins for `return_path` (02 C-19), `NOTIFICATIONS_MODE` (04 N-10) |
 | Secrets | `SecretProvider` port → Powertools Parameters, 5-min cache; values are `SecretStr`; a 401 from Stripe forces one reload (03 §3.1). No fallback to env |
@@ -245,9 +245,10 @@ approve_application(cmd, idem, actor):
 |---|---|---|
 | 1 Static | ruff, format check, mypy, import-linter, `uv lock --check`, gitleaks, banned-API checks, openapi diff | Any failure blocks |
 | 2 Tests | unit, property, integration, contract; coverage combined with the per-package thresholds in 07 §5 | Thresholds |
-| 3 Infra | `terraform fmt -check`, `validate`, `tflint`, `checkov`, `terraform test`, `plan` for both envs (01 §10) | Plan posted to the PR |
+| 3 Infra | `terraform fmt -check`, `validate`, `tflint`, `checkov`, `terraform test`, `plan` for staging and prod (01 §10) | Plan posted to the PR |
 | 4 Build | zip in the arm64 container, sha256, `pip-audit`, size check | Artifact for stage 5 |
 | 5 Deploy (`main`) | staging apply → `migrate` → alias → smoke + sandbox suite → copy the same zip → prod plan → manual approval → apply → `migrate` → alias → smoke | ADR-09, 01 §10 |
+| Preview (`preview.yml`, CR-3) | Manual: build the zip from a branch, apply or destroy one dev stack `sabeel-dev-<name>-` with `ci-dev`; hourly: destroy stacks past `ExpiresAt` (8 h) | None (developer tool) |
 | Nightly, pre-release | See 07 §5 | |
 
 ## Alternatives rejected
@@ -283,7 +284,7 @@ approve_application(cmd, idem, actor):
 | OQ-B1 | (Resolved 2026-11-15) Queue list: FIFO `stripe-events.fifo` and `outbox.fifo`, standard `notifications` and `ses-events`; no `tasks` queue (00 "Canonical names", 01 A-1). `ops-alerts` added 2026-12-05 (08 P2-12) | `sqs_router`, FIFO batch handling |
 | OQ-B2 | (Resolved 2026-11-15) Reconciliation runs at 03:30 (03 §9, 01 §4) | Scheduler config only |
 | OQ-B3 | (Implementation choice in phase 1, not an owner question.) Which PDF library renders receipts (04 N-5)? WeasyPrint needs native libraries the Lambda runtime does not have; a pure-wheel library avoids a layer. The PDF is English only (08 P2-38), so the library needs no Arabic support | Zip contents, B-R4 |
-| OQ-B4 | (Resolved 2026-12-05, 08 P2-46: before the new code starts.) When are the legacy top-level files removed from `sabeel-v2`? ADR-12 switches the legacy system off after cutover (08 P2-8), so the old code is only needed in git history | §1 |
+| OQ-B4 | (Resolved 2026-12-05, 08 P2-46: before the new code starts. Not applicable since CR-3: new repo.) When are the legacy top-level files removed from `sabeel-v2`? ADR-12 switches the legacy system off after cutover (08 P2-8), so the old code is only needed in git history | §1 |
 | OQ-B5 | (Verification item, not an owner question: first CI run; fallback B-R5.) Is an arm64 GitHub runner available on this repository's plan? | B-R5 |
 | OQ-B6 | (Verification item, not an owner question: local development with the org sandbox.) Does `stripe listen` support org-level thin events (`--forward-thin-to`) with an org sandbox key, and does the forwarded event carry `context`? Without `context` the receiver rejects it (`bad_context`) | Local development flow |
 | OQ-B7 | (Resolved 2026-12-05, 08 P2-14: one-time guest donations; `routers/public_checkout.py` and the `BotCheck` port.) Guests donating without sign-in (02 OQ-1) needs a public checkout router | `routers/` |
