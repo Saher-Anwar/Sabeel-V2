@@ -8,7 +8,7 @@ Region **us-east-1** (00 ADR-09; owner decision 2026-12-05, 08 P2-23; ca-central
 ## 1. Monthly cost per environment (USD)
 
 Load levels: **1×** = measured 30 days (259,735 requests, NFR-2); **3×** and **10×** scale portal traffic, Stripe events, emails and Cognito MAU linearly. Fixed items (NAT, RDS, secrets, KMS, metrics, alarms, schedules) do not scale.
-**Dev**: ADR-09 defines only the staging and prod deployments, both in the existing account (08 P2-25); developers use Docker and personal sandboxes (ADR-03). The Dev column prices an **optional** third, staging-shaped stack, running 24×7. It is not in the totals of the design.
+**Dev**: CR-3 (P3-1, replacing P2-21) adds on-demand dev stacks, one per developer, in a separate dev account outside the Sabeel Organization, so the credits do not cover them. The Dev column prices one staging-shaped stack running 24×7; a stack runs only while used and is destroyed after 8 hours, so it costs about $0.044 per running hour (≈ $13/month at 3 developers × 20 h a week). It is not in the totals of the design.
 
 | Service | Config / assumption | Prod @1× | Prod @3× | Prod @10× | Staging | Dev (optional) |
 |---|---|---:|---:|---:|---:|---:|
@@ -36,7 +36,7 @@ Load levels: **1×** = measured 30 days (259,735 requests, NFR-2); **3×** and *
 | Prod + staging (design as proposed) | **169.16** | **196.69** | **336.89** |
 | Credits, $2,000/yr ÷ 12 (Q-27; shared across the Organization, renewed yearly, 08 P2-24) | 166.67 | 166.67 | 166.67 |
 | Net of credits | 2.49 | 30.02 | 170.22 |
-| Optional Dev, 24×7 / scheduled (§4; not created, 08 P2-21) | +31.99 / +19.14 | | |
+| One dev stack, 24×7 / scheduled (§4); on demand ≈ $13/mo for 3 developers (CR-3) | +31.99 / +19.14 | | |
 
 Re-priced 2026-12-05 for 10-review REV-15: staging and Dev alarms bill in full, and SnapStart caches 2 retained versions. The owner accepts the total above the $160 ceiling (08 P2-11). Re-priced again 2026-12-05 for 08 P2-12: the `ops-alerts` queue adds ESM polling ($0.26) and one DLQ alarm ($0.10) per environment; 08 P2-14 adds the Turnstile secret ($0.40 per environment); 08 P2-15 adds 2 `ApiLatency` series and 1 alarm ($0.70 prod, $0.28 staging, $0.16 Dev). Re-priced again 2026-12-05 for 08 P2-23: us-east-1 list prices (RDS, NAT, SnapStart, API Gateway, CloudWatch logs and S3 are cheaper there; the other unit prices are the same), no cross-Region backup copy and no replica key (−$2.50 prod), and t4g.medium at its listed $0.129/h instead of 2× the small rate. Prod + staging falls from $182.54 to $169.16. Table rows are rounded; the totals use unrounded values. 08 P2-25 (both deployments in the existing account) changes no line: every priced item is per environment, and the one CloudTrail trail is the account's first, so its management events stay free [INFERRED from CloudTrail pricing].
 
@@ -96,7 +96,7 @@ Net: the endpoint bill (−$117) is replaced by NAT, Multi-AZ RDS and monitoring
 | **Savings Plans** | ≈ $0 | Compute Savings Plans cover Lambda, Fargate, EC2 only. Prod Lambda is $5–12/mo, NAT and RDS are not covered. Not worth a commitment. (Database Savings Plans: not in the Price List MCP, [UNKNOWN]) |
 | **Graviton** | Already applied | Lambda arm64 (ADR-01) and t4g RDS/NAT instance. No further saving |
 | **Schedule Dev down** (weekdays 10 h; RDS stop/start, NAT instance stop) | $12.85 (Dev $31.99 → $19.14) | RDS auto-restarts after 7 days stopped; needs a scheduler; storage, secrets, KMS, metrics stay. Staging should stay 24×7 for CI and the 15-min Stripe destination check |
-| **Don't create Dev** | $31.99 | ADR-03 already gives local Docker + sandboxes. Owner decision: no Dev environment (08 P2-21) |
+| **Dev on demand only** | ≈ $19 (vs $31.99 always on) | ADR-03 gives local Docker + sandboxes for daily work. P2-21 (no Dev) was replaced by CR-3 P3-1: dev stacks exist only while used and are destroyed after 8 h, ≈ $13/mo for 3 developers |
 | **Log retention** 30 d → 14 d prod | ≈ $0.02 | Negligible at this volume; retention is a PII decision (A-17), not a cost one |
 | **X-Ray sampling** fixed 5 % (instead of default 1/s + 5 %) | $0.00 / $3.00 / $6.63 at 1× / 3× / 10× | Fewer traces for rare errors. Cheap insurance at 10× |
 | **Custom metrics**: drop low-value series (Stripe latency, `JobCompleted`, 04 R-O1) | $0.30 each; 10 series = $3.00 | Less dashboard detail; same data stays in Logs Insights |
@@ -132,7 +132,7 @@ Stripe fees are unchanged by this design and are excluded (Q-30).
 |---|---|---|
 | 1 | (Resolved 2026-12-05, 08 P2-24: they renew yearly, the balance lasts until the next renewal, and they are shared across the Organization, so they cover the new accounts.) When do the $2,000/yr credits renew, and what is the balance (06 Q1)? | Decides whether even 1× is covered (CR-1, CR-2) |
 | 2 | (Resolved 2026-12-05, 08 P2-11: the overrun is accepted, ≈ $173 as quoted and ≈ $180 after the REV-15 re-pricing and ≈ $169 in us-east-1 (08 P2-23); no savings taken now.) Does the owner accept the cost against the $160 ceiling? | C-1, 00 R-2 |
-| 3 | (Resolved 2026-12-05, 08 P2-21: no Dev environment; prod + staging only.) Is a Dev AWS environment wanted? ADR-09 says no | $34.15 or $20.07 |
+| 3 | (Resolved 2026-12-05, 08 P2-21: no Dev environment; prod + staging only. Changed 2026-12-05 by CR-3 P3-1: on-demand per-developer stacks in a separate dev account.) Is a Dev AWS environment wanted? ADR-09 says no | $34.15 or $20.07 |
 | 4 | (Resolved 2026-12-05, 08 P2-23: the new `sabeel-prod` account, in us-east-1; the as-is us-east-1 rate applies. Superseded 2026-12-05 by 08 P2-25: the existing app stays in the legacy account.) Which account hosts Amplify and in which Region (01 OQ-A4)? | Amplify price here is the us-east-1 as-is rate |
 | 5 | (Resolved 2026-12-05, 08 P2-7: one school, none planned.) How many schools in the next 2 years (00 OQ-9)? | CR-7 |
 | 6 | (Resolved 2026-12-05 by evidence, not an owner question: Cost Explorer shows Cognito Essentials MAU billed at $0 in Sep, Oct and Nov 2026 (150, 132, 118 MAU) in the account that will hold both deployments (08 P2-25) [CONFIRMED, `ce GetCostAndUsage`]; the free tier applies.) Is the Cognito Essentials free tier (10k MAU) active on this Organization? | CR-6 |

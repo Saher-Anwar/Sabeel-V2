@@ -43,8 +43,8 @@ Skills used: wshobson `python-testing-patterns`, `async-python-patterns`, `uv-pa
 
 ```
 tests/
-├── conftest.py              # markers (unit, integration, contract, system, load); autouse fixtures: clock, Stripe invariant checker, other-school-untouched check, log canary capture
-├── factories/               # builders (make_school, make_user(role, school), make_program, make_student, make_application, make_stripe_account, …); every builder requires an explicit school
+├── conftest.py              # markers (unit, integration, contract, system, load); autouse fixtures: clock, Stripe invariant checker, `other-accounts-untouched` check, log canary capture
+├── factories/               # builders (make_user(role), make_program, make_student, make_application, make_stripe_account(purpose), …); every builder of a Stripe-linked row requires an explicit account (CR-3 G-2)
 ├── fakes/                   # FakeStripeTransport (script, fault injection, recording), InMemoryQueue, FakeMailer, FrozenClock, ApiGatewayScope
 ├── data/                    # recorded thin-event payloads, golden discount tables from financial_service, canary PII and PAN, API Gateway v2 sample events
 ├── oracles/                 # independent expectations: permission matrix (02 §2), state-diagram parser (03 §4, 05 §6a), expected constraints (05 DBML), key permissions (03 §3.2), alarm list (04 §2.4)
@@ -75,7 +75,7 @@ infra/envs/{staging,prod}/tests/ # plan-only root tests with each environment's 
 | Topic | Rule |
 |---|---|
 | Database per test | The session migrates once (this is T-MIG-01); each test gets `CREATE DATABASE … TEMPLATE`, so concurrency tests can commit for real and tests never share rows |
-| Fixtures | `two_schools` (school A and B, each with an active registry row, pointing at fake `acct_` ids or at the CI sandbox accounts) · `login_as(role, school)` · `stripe` (recording transport) · `clock` · `queues` · `outbox_worker` |
+| Fixtures | `three_accounts` (one active registry row per purpose, `donations`, `membership` and `school`, pointing at fake `acct_` ids or at the CI sandbox accounts; CR-3 G-2) · `login_as(role)` · `stripe` (recording transport) · `clock` · `queues` · `outbox_worker` |
 | Factories | Plain builder functions returning ORM rows, with no implicit default Stripe account: forgetting the account is a `TypeError`, not a wrong-account row |
 | Account isolation | T-5 invariants run through autouse fixtures. `other-accounts-untouched` hashes the rows bound to the other accounts before and after each money-path test and fails on any change |
 | Test data | Synthetic only (seeded Faker). Stripe objects carry `metadata.run_id` and `env=ci`; a nightly janitor deletes CI objects older than 24 h and test clocks after each test |
@@ -125,10 +125,10 @@ Legend: **FT** fault-injecting transport · **SB** CI org sandbox · **PW** Play
 | T-FR-20 | I | B | RBAC: create a role from permissions, only `rbac.manage` assigns, revocation applies on the next request; a role limited to program types (08 P2-42) lists and acts only on rows of its programs (others 404), rows tied to no single program need an unscoped role, grants from two roles add up, and a limited role with a permission outside `school.*` → 422 `permission_not_scopable` | FR-11, ADR-08, Q-13 | httpx |
 | T-FR-21 | I | B | School recipient lists (`/school/settings`) CRUD; an application submit mails exactly the `application_submitted` list; a tuition alert goes to `tuition_payment_alerts`, a donation or membership alert to `payment_alerts` | FR-13, 04 N-6 | httpx, moto SES |
 | T-FR-22 | I | B | PreSignUp reads the phone from the `phone_number` user attribute only, the portal's only location (00 OQ-4); duplicate and missing are rejected; one `ListUsers` call with `Limit 1` | FR-14, A-5 | moto Cognito |
-| T-FR-23 | I + Sys-L | B | Account registry: register → pending → worker verification → active; each failure reason (`id_mismatch`, `mode_mismatch`, `charges_disabled`, `country`, `currency`, `duplicate`, `not_in_org`); deactivate needs acknowledgement of open subscriptions; reactivation re-verifies. Sandbox: real `GET /v1/account` for each CI account and the publishable-key probe | FR-15, AC-4, 03 §3.4 | FT, SB |
-| T-FR-24 | Sys-L | B | Events from each of the 4 CI accounts reach the right account and school | FR-16, ADR-13 | SB, CLI |
+| T-FR-23 | I + Sys-L | B | Account registry: register → pending → worker verification → active; each failure reason (`id_mismatch`, `mode_mismatch`, `charges_disabled`, `country`, `currency`, `duplicate`, `not_in_org`); deactivate needs acknowledgement of open subscriptions; reactivation re-verifies. Sandbox: real `GET /v1/account` for each CI account and the publishable-key probe | FR-15, NFR-27, AC-4, 03 §3.4 | FT, SB |
+| T-FR-24 | Sys-L | B | Events from each of the 3 registered CI accounts update only that account's rows (the unregistered 4th account: T-STR-28) | FR-16, ADR-13 | SB, CLI |
 | T-FR-25 | I | B | Every job is registered and runs once per (job, date); a second invoke is a no-op; `JobCompleted` is emitted; waitlist placement from the outbox `placement` op is idempotent | FR-8, ADR-11 | moto SQS |
-| T-FR-26 | I | B | Notification rows 1–10 and 13–24 of 04 §1.3 (incl. the `payment_alerts` staff list, school and org level): one row per trigger in the same transaction, dedupe key, template snapshot in each locale (customer templates `en` and `ar`, Arabic HTML `dir="rtl"`, CI fails when one is missing; locale from `app_user.email_locale` or `guest_locale`, 08 P2-37), suppression list honoured, `NOTIFICATIONS_MODE` off, log and live | FR-2, FR-5, FR-6, 04 N-1…N-10 | syrupy, moto SES |
+| T-FR-26 | I | B | Notification rows 1–10 and 13–24 of 04 §1.3 (incl. the `payment_alerts` staff list, school and org level): one row per trigger in the same transaction, dedupe key, template snapshot in each locale (customer templates `en` and `ar`, Arabic HTML `dir="rtl"`, CI fails when one is missing; locale from `app_user.email_locale` or `guest_locale`, 08 P2-37), suppression list honoured, `NOTIFICATIONS_MODE` off, log and live | FR-2, FR-5, FR-6, NFR-31, 04 N-1…N-10 | syrupy, moto SES |
 | T-FR-27 | Sys-S | B | SES mailbox simulator: success, bounce, complaint update the row and `email_suppression` | MON-5, 04 N-7 | pytest, boto3 |
 | T-FR-28 | I | B | Below the line: announcements, references, polls (vote once, member-only), Ramadan public GET, `content.manage` | BTL, API-7 | httpx |
 | T-FR-29 | I + Sys-S | B | Guest donation (08 P2-14): `POST /v1/public/checkout-sessions` with a valid Turnstile test token creates a `mode=payment` session on `donations` with no Customer and `guest_email` set; an invalid or reused token → 403; a recurring or non-donation product → 422; the route throttle answers 429; the receipt goes to the guest email with the Checkout billing name and address; `GET /v1/public/checkout-sessions/{id}` returns the status only and 404 for a signed-in attempt | FR-6, REV-09, 08 P2-14 | httpx, FT, Turnstile test keys, org sandbox |
@@ -193,7 +193,7 @@ Legend: **FT** fault-injecting transport · **SB** CI org sandbox · **PW** Play
 | T-STR-25 | Sys-L | B | F-25 `canceled`: membership ends at `ended_at`; request closed; admin notified | F-25 | SB, TC |
 | T-STR-26 | I | W | F-26 amount or currency mismatch: Stripe's outcome stored, `needs_review`, effects held | F-26 | FT |
 | T-STR-27 | U + I | W | F-27 the version constant equals the SDK's built-in version; a response with another version raises a metric and the outbox row goes `dead`; banned patterns fail the build | F-27, STR-5, STR-23 | `check_stripe_version.py`, FT |
-| T-STR-28 | I + Sys-L | B | F-28 unknown account: 200, `rejected_unknown_account`, alarm metric; the 5th sandbox account is deliberately unregistered. Then the same account is put on the ignore list: 200, `ignored_account` metric, no row, no alarm; registering it returns 409 `account_ignored` (08 P2-5) | F-28, ADR-13 | FT, SB |
+| T-STR-28 | I + Sys-L | B | F-28 unknown account: 200, `rejected_unknown_account`, alarm metric; the 4th sandbox account is deliberately unregistered (CR-3 P3-4). Then the same account is put on the ignore list: 200, `ignored_account` metric, no row, no alarm; registering it returns 409 `account_ignored` (08 P2-5) | F-28, ADR-13 | FT, SB |
 | T-STR-29 | I | B | F-29 pending or deactivated account: 200, rejected, no state change; alarm if a deactivated account still has open subscriptions | F-29 | FT |
 | T-STR-30 | U | W | F-30 the gateway refuses a call without context; the recording transport shows both headers on every request in the whole suite | F-30, NFR-28 | pytest, FT |
 | T-STR-31 | I + Sys-L | B | F-31 account mismatch: FK or parent-link error, `cross_account` alarm, 403 or 409 | F-31 | = T-TEN-04/05/07 |
@@ -226,7 +226,7 @@ Legend: **FT** fault-injecting transport · **SB** CI org sandbox · **PW** Play
 | T-SM-07 | U | W | Student application, enrollment, waitlist entry, book fee, membership application, cancellation request, aid application, donation schedule item: all valid and all invalid transitions. Oracle: 05 §6a and the action routes in 02 §3 | 02 C-1 | pytest |
 | T-SM-08 | I | B | Every action route (`POST …/{verb}`) called from each wrong state returns 409 `invalid_state` and changes nothing; generated from the route list and T-SM-07 | 02 C-1, C-7a | httpx |
 | T-SM-09 | U | W | The automatic `active → pending (unreachable)` transition after 3 failed health checks | 03 §4 | pytest |
-| T-CON-01 | I | B | N parallel enrollments for k seats: exactly k succeed, the rest 409 `capacity_full` | DM-10, ADR-11 | asyncio, httpx |
+| T-CON-01 | I | B | N parallel enrollments for k seats: exactly k succeed, the rest 409 `capacity_full` | DM-10, NFR-12, ADR-11 | asyncio, httpx |
 | T-CON-02 | I | B | The same `Idempotency-Key` ×20 in parallel: one business row, one outbox row, identical responses | NFR-23, 02 C-9 | asyncio, httpx |
 | T-CON-03 | I | B | Different keys, same subject (double submit): one live attempt (`uq_attempt_live_product`, `…_book_fee`, `…_schedule_item`) | STR-22, F-16 | asyncio, httpx |
 | T-CON-04 | I | B | Parallel approve of one application: one 202, the rest 409, one outbox row | FR-5 | asyncio, httpx |
@@ -234,14 +234,14 @@ Legend: **FT** fault-injecting transport · **SB** CI org sandbox · **PW** Play
 | T-CON-06 | I | W | Two different events of one object in parallel: serialised by the lock; the final state is Stripe's latest | STR-18, F-14 | threads, FT |
 | T-CON-07 | I | W | The same outbox message delivered twice at once: one claim wins; if both reach Stripe they use one key | ADR-11 | threads, FT |
 | T-CON-08 | I | W | Two `jobs` invocations for one (job, date): one runs | ADR-11, STR-9 | threads |
-| T-CON-09 | I | B | Concurrent registration of one account, or of two active accounts for one school: one wins | ADR-07 b | asyncio, httpx |
+| T-CON-09 | I | B | Concurrent registration of one account, or of two active accounts for one purpose: one wins | ADR-07 b | asyncio, httpx |
 | T-CON-10 | I | B | Deactivate vs concurrent checkout: the checkout fails 409 or the attempt is cancelled; none stays open on a deactivated account | 03 §3.4, E-2 | asyncio, httpx |
 | T-CON-11 | I | B | The same `If-Match` ×N: exactly one 200, the rest 412 | 02 C-9a, DM-3 | asyncio, httpx |
 | T-CON-12 | I | B | Withdraw vs approve on one application: exactly one wins, state is consistent | ADR-11 | asyncio, httpx |
 | T-CON-13 | I | W | Waitlist placement of one entry by SQS redelivery and an admin click at once: one enrollment | FR-8 | threads |
-| T-OBX-01 | I | W | State change and outbox row commit or roll back together (a failure injected after each insert) | ADR-11, STR-8 | psycopg |
+| T-OBX-01 | I | W | State change and outbox row commit or roll back together (a failure injected after each insert) | ADR-11, NFR-12, STR-8 | psycopg |
 | T-OBX-02 | I | B | Repeating a request creates 0 new outbox rows (`dedupe_key` unique) | NFR-23 | httpx |
-| T-OBX-03 | I | W | Crash points: before commit; after commit before the queue send; after send before claim; after the Stripe call before settle; after the effect before `done`. On retry each effect happens once and the sweeper repairs unsent rows | ADR-11, 03 §8 | FT, crash hooks |
+| T-OBX-03 | I | W | Crash points: before commit; after commit before the queue send; after send before claim; after the Stripe call before settle; after the effect before `done`. On retry each effect happens once and the sweeper repairs unsent rows | ADR-11, NFR-12, 03 §8 | FT, crash hooks |
 | T-OBX-04 | I | W | `stripe_call` retries reuse the same `Idempotency-Key` and a byte-identical frozen request; `gen` rises only after "proven not executed" | 03 §5, NFR-23 | FT |
 | T-OBX-05 | I | W | A `domain` effect commits atomically with `done` | 03 §8 | psycopg |
 | T-OBX-06 | I | B | Resending an email renders identical bytes (same receipt number, same attachment hash) | 03 §8, R-S3 | FakeMailer |
@@ -278,13 +278,14 @@ Not tested because they are as-is observations used as the load profile: NFR-1, 
 | T-NFR-14 | I | W | The `privacy_export` job (operator-run from the runbook) for a family returns every row about the parent and their children (profile, applications, aid decisions, enrolments, attendance, payments) and nothing about another family | NFR-22, REV-11 | pytest |
 | T-NFR-15 | I | W | Money retention (08 P2-10): with a frozen clock, rows of a tax year end + 7 years are deleted in FK order (receipt PDFs too) and newer ones are not; a live subscription and its references survive; `receipt_counter` stays; the app roles cannot DELETE `audit_event` directly and `purge_audit` refuses a cutoff inside 7 years; a profile meeting every condition is anonymised and its Cognito user deleted (moto), one that signed in recently is not | NFR-22, NFR-24, REV-11 | psycopg, moto |
 | T-NFR-16 | I | W | Alerts feed (08 P2-12): SNS-shaped messages on `ops-alerts` (CloudWatch ALARM, then OK; an RDS event; a Budgets text alert) each add one `ops_alert` row with the topic's severity; a redelivered message adds nothing. `GET /v1/admin/alerts?view=active` lists the firing alarm with its runbook and drops it after OK; Admin and SchoolAdmin get 200, every other role 403. No field holds an email address or a name | NFR-19, MON-1, 04 O-9 | pytest, moto SQS, httpx |
+| T-NFR-17 | Sys-S | B | Observation (CR-3 G-8): the account's SES sending quota and maximum send rate (`sesv2 GetAccount`) cover 10× the 04 §1 email volume, and production access is on; recorded before each prod promotion | NFR-11, 04 N-8 | AWS CLI |
 
 ### 4.6 Migrations, architecture, Terraform
 
 | ID | Level | Box | What it verifies | Req / issue | Tooling |
 |---|---|---|---|---|---|
 | T-MIG-01 | I | W | `alembic upgrade head` from an empty Postgres 18 as `app_migrator`: one head, and `alembic check` finds no difference from the models | ADR-02, ADR-05 | Testcontainers |
-| T-MIG-02 | I | W | Expected constraints exist: composite FKs, partial uniques, CHECKs (05 DBML, ADR-07 b) | ADR-07 | pg_catalog |
+| T-MIG-02 | I | W | The migrated schema matches the DBML table by table (every DBML table exists, no other table; CR-3 G-6), and the expected constraints exist: composite FKs, partial uniques, CHECKs (05 DBML, ADR-07 b) | ADR-07 | pg_catalog |
 | T-MIG-03 | I | W | Every foreign key has a supporting index | DM-18 | pg_catalog |
 | T-MIG-04 | I | W | Grants: no runtime role can run DDL; `audit_event` is INSERT and SELECT only; each role reaches only its tables | 01 A-6, 04 §2.5 | pg_catalog |
 | T-MIG-05 | I | W | Previous release's schema plus seed data, then upgrade; the previous release's integration tests pass on the new schema (expand-then-contract) | 01 §9 | Testcontainers |
@@ -293,6 +294,7 @@ Not tested because they are as-is observations used as the load profile: NFR-1, 
 | T-MIG-08 | I | W | ETL gender mapping (08 P2-45): fixtures with Hafiz Boys/Girls enrolments yield the expected mapping; under 90 % agreement stops the ETL; contradicting children are listed | 05 ETL, OQ-D2 | Testcontainers |
 | T-MIG-09 | I | W | ETL aid documents (08 P2-48): fixture objects attach to the parent's latest request made before their upload time; one older than every request goes to the newest and is listed; keys land under the year folder | 05 ETL, OQ-D7 | Testcontainers, moto S3 |
 | T-MIG-10 | R | B | Discount replay (08 P2-49): the read-only job prices every live tuition subscription with the new code in the prod deployment and lists each difference from what Stripe charges today; zero unexplained differences before go-live | R-5, FR-10 | job, Stripe reads |
+| T-MIG-11 | I | W | ETL `dependants` (CR-3 G-8): each valid legacy dependant becomes one `student` with its `student_guardian` row; an existing (guardian, first, last, date of birth) is skipped; malformed items become ETL findings; a second ETL run adds no row | NFR-15, 05 ETL, OQ-D4 | Testcontainers |
 | T-ARC-01 | U | W | import-linter contracts of 06 §2.1 hold | 06 B-3 | import-linter |
 | T-ARC-02 | U | W | The `Op` enum, the handlers and both key builders correspond one to one; `ops_table` agrees with `permissions.py` (03 §3.2) | 06 B-5, B-7 | pytest |
 | T-ARC-03 | U | W | No `async def` in `app/` except the one `raw_body` dependency; `auth_triggers` imports only `boto3` and the standard library; the import-time budget of `api` holds | 06 B-2, REQ-2 | pytest, `-X importtime` |
@@ -300,10 +302,10 @@ Not tested because they are as-is observations used as the load profile: NFR-1, 
 | T-ARC-05 | U | W | A Stripe write inside an open transaction raises `WriteInTransaction`; the after-restore hook drops the pool and caches | STR-8, 06 B-R2 | pytest |
 | T-ARC-06 | I | W | One connection per request: a dependency that holds a connection while the service opens its own fails within `pool_timeout`; the real `require()` does not hold one | 06 B-R3, 01 A-9 | pytest, Testcontainers |
 | T-TF-01 | INF | W | Per-module plan tests with `mock_provider`: Block Public Access, encryption, DLQ `maxReceiveCount` 5, visibility 6 × timeout, no `0.0.0.0/0` ingress, alias `ignore_changes`, required tags | 01 §10 | terraform test |
-| T-TF-02 | INF | W | Each bounded variable has an `expect_failures` test (`environment` is `staging` or `prod`, …) | 01 §10 | terraform test |
+| T-TF-02 | INF | W | Each bounded variable has an `expect_failures` test (`environment` is `dev`, `staging` or `prod`, dev `name` is 2–12 lowercase letters, …) | 01 §10 | terraform test |
 | T-TF-03 | INF | W | Root plans with each tfvars: reserved concurrency sums to ≤ 56 connections; SnapStart only in prod; NAT type per environment; a plan with `nat_az = b` replaces only the NAT, its route and the Elastic IP association, and the Elastic IP keeps its address (08 P2-13); HTTP API throttles; every secret has a resource policy | 01 A-8, A-9, ADR-14 | terraform test |
 | T-TF-04 | INF | W | tflint (aws ruleset, naming, documented variables, unused declarations, required version) and checkov (listed skips only) report 0 findings | 01 §10 | tflint, checkov |
-| T-TF-05 | INF | B | Nightly apply tests in the account under a throwaway `sabeel-tftest-` prefix, with the staging apply role: `queue` (a poison message reaches the DLQ), `scheduler` (a schedule invokes `jobs`), `secrets` (a non-reader role is denied) | ADR-04, ADR-14 | terraform test, AWS CLI |
+| T-TF-05 | INF | B | Nightly apply tests in the dev account (CR-3) under a throwaway `sabeel-tftest-` prefix, with the `ci-dev` role: `queue` (a poison message reaches the DLQ), `scheduler` (a schedule invokes `jobs`), `secrets` (a non-reader role is denied) | ADR-04, ADR-14 | terraform test, AWS CLI |
 | T-TF-06 | INF | W | Nightly `plan -detailed-exitcode` on both environments; exit code 2 opens a drift issue | D-1 … D-11 | terraform |
 | T-TF-07 | INF | W | The `ci-apply-staging` role, and a role created under its boundary, are denied every write to `sabeel-prod-*` resources, to resources tagged `Environment=prod`, and to legacy and Horilla resources | ARC-12, 00 R-13 (08 P2-25) | `iam simulate-principal-policy` |
 
@@ -335,9 +337,10 @@ Per-package thresholds are separate `coverage report --include=… --fail-under`
 |---|---|---|---|
 | Developer machine | Unit, integration, personal Sys-L | Personal org sandbox + CLI, keys in a git-ignored `.env.local` | Never shared with CI |
 | CI runner (+ Docker) | Unit, property, integration, contract, Sys-L | **CI org sandbox**: accounts `donations`, `membership`, `school`, plus one unregistered account for F-28 (also used for the ignore-list case); secrets `sabeel/ci/stripe/org-key-api`, `…/org-key-worker` (the real restricted shapes) and `…/org-key-harness` (the extra rights tests need, such as refunds; 00 ADR-14) | Read through GitHub OIDC from Secrets Manager in the staging account (01 §8.2). Not available to fork PRs |
+| Dev stack (AWS, CR-3) | A developer's manual checks of AWS-only changes before merge; T-TF-05 apply tests | The developer's personal org sandbox; the stack's own org destination | On demand, one per developer, destroyed after 8 h; synthetic data only |
 | Staging (AWS) | Sys-S, nightly Schemathesis, T-LOAD-05/06, game days | **Staging org sandbox**, the copy of the live org, with the real org destination pointing at the staging API | The only place R-9 is proved |
 | Prod (AWS) | T-LOAD-01…04, T-NFR-02, read-only smoke | Live: **no test ever writes to Stripe**; the load test excludes the Stripe routes | Before cutover only; synthetic data deleted afterwards |
-| Terraform | Unit tests on the runner; apply tests in the account with the staging role | – | Throwaway prefix, destroyed at the end |
+| Terraform | Unit tests on the runner; apply tests in the dev account with the `ci-dev` role (CR-3) | – | Throwaway prefix, destroyed at the end |
 
 **Using several sandbox accounts:** each test builds its own database whose registry maps `donations`, `membership` and `school` to the CI accounts, so tests never share rows; objects are tagged with `run_id`; the janitor removes leftovers; destination or account changes (F-15, F-32) run only in the staging org sandbox.
 
@@ -388,7 +391,7 @@ Status after the 2026-11-15 review ([10-review-log.md](10-review-log.md)).
 |---|---|---|
 | 00-decisions | **ADR-09:** add `nightly.yml` and `pre-release.yml` and the Sys-L `concurrency` group. **ADR-03:** the Playwright browsers install on the runner, not in a registry image | Accepted in 00 CR-2 |
 | 01-architecture | CI secrets `org-key-api-ci`, `org-key-worker-ci`, `org-key-ci` and a `ci-test` OIDC role; a prod load-test window before cutover; alarm names kept stable (T-NFR-12 reads them) | Done in 01 §8.1 – §8.2 (names `sabeel/ci/stripe/org-key-{api,worker,harness}`); 01 §9 now points to 04 §2.4 as the one alarm list; the load-test window is in the 09-plan build order |
-| 02-api | Keep `x-permission` on every route and the 02 §2 table in one parseable shape; the 11 public routes (two guest checkout routes added by 08 P2-14) are a fixed list (T-AUZ-05) | Kept: the new admin routes are not public, so the list stays at 9 |
+| 02-api | Keep `x-permission` on every route and the 02 §2 table in one parseable shape; the 11 public routes (two guest checkout routes added by 08 P2-14) are a fixed list (T-AUZ-05) | Kept: the new admin routes are not public, so the list stays at 11 (CR-3 G-3) |
 | 03-stripe | T-STR ids stay stable; the state diagrams in §4 keep the Mermaid `A --> B` form (T-SM-01); tell tests if an `Op` is added | Kept; `cs_expire` and `seti_cancel` were added to the `Op` list (T-ARC-02 picks them up) |
 | 04-notifications-observability | Alarm names and thresholds are the oracle for T-NFR-12; metric names for T-STR rows | Kept; 03 §13 now names the 04 alarms per failure |
 | 05-data-model | Transition diagrams (Mermaid `A --> B`) for the non-Stripe aggregates; the constraint list in one parseable place (T-MIG-02 can read the DBML); role grants | Done in 05 §6a, the DBML and §7 |

@@ -3,7 +3,7 @@
 # patterns cannot express (they cannot see the working directory or match
 # flags anywhere in a command).
 #
-#   1. terraform apply/destroy only inside infra/terraform/envs/dev
+#   1. terraform apply/destroy only inside infra/envs/dev (CR-3)
 #      (via cwd or -chdir=).
 #   2. No AWS profile other than "default" (--profile X, --profile=X, AWS_PROFILE=X).
 #   3. No force push (--force, -f, --force-with-lease, +refspec) and no push to main.
@@ -15,7 +15,7 @@ input="$(cat)"
 cmd="$(jq -r '.tool_input.command // ""' <<<"$input")"
 cwd="$(jq -r '.cwd // ""' <<<"$input")"
 project="${CLAUDE_PROJECT_DIR:-$cwd}"
-dev_dir="$(realpath -m "$project/infra/terraform/envs/dev")"
+dev_dir="$(realpath -m "$project/infra/envs/dev")"
 
 block() { echo "BLOCKED by .claude/hooks/guard-bash.sh: $*" >&2; exit 2; }
 
@@ -28,7 +28,7 @@ if grep -Eq '(^|[^[:alnum:]_-])terraform([[:space:]]+-[^[:space:]]+)*[[:space:]]
   chdir="$(grep -Eo -- '-chdir=[^[:space:]]+' <<<"$cmd" | tail -n1 | cut -d= -f2- || true)"
   [[ -n "$chdir" ]] && target="$(cd "$target" 2>/dev/null && realpath -m "$chdir")"
   target="$(realpath -m "$target")"
-  [[ "$target" == "$dev_dir" ]] || block "terraform apply/destroy is only allowed in infra/terraform/envs/dev (resolved dir: $target). Plan elsewhere; staging/prod go through CI."
+  [[ "$target" == "$dev_dir" ]] || block "terraform apply/destroy is only allowed in infra/envs/dev (resolved dir: $target). Plan elsewhere; staging/prod go through CI."
 fi
 
 # --- 2. AWS profiles ---------------------------------------------------------

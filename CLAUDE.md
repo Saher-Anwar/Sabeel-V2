@@ -8,10 +8,10 @@ This repo implements the system designed in `docs/proposed/`. The old system liv
 
 - Binding docs: `docs/proposed/00-decisions.md`, `01-architecture.md`, `02-api.md`, `03-stripe.md`,
   `04-notifications-observability.md`, `05-data-model.md` + `05-data-model.dbml`, `06-backend-structure.md`,
-  `07-testing.md`, `09-plan.md`. Names follow 00 "Canonical names".
+  `07-testing.md`, `09-plan.md`, and the change requests (`cr-3-environments.md`). Names follow 00 "Canonical names".
 - `docs/current/` describes the OLD system. Use it as reference only, never as a spec.
 - **If the code needs to differ from the design, STOP and say so.** Change the design first (a change request
-  recorded in `docs/proposed/`, like CR-1/CR-2), then the code. Open design gaps are listed in `docs/build/backlog.md` §Gaps.
+  recorded in `docs/proposed/`, like CR-1/CR-2 or `cr-3-environments.md`), then the code. Open design gaps are listed in `docs/build/backlog.md` §Gaps.
 - Plan and status: `docs/build/backlog.md` (milestones, tasks, test IDs) and `docs/build/progress.md`.
 
 ## Test-first
@@ -26,8 +26,10 @@ This repo implements the system designed in `docs/proposed/`. The old system liv
 
 - Use only the `default` profile, which is the **DEV account (851725288046)**. Never use another profile.
   A PreToolUse hook (`.claude/hooks/guard-bash.sh`) and deny rules in `.claude/settings.json` enforce this.
-- Terraform: `plan` anywhere; `apply`/`destroy` only in `infra/terraform/envs/dev/`.
-  Staging and production changes go through CI with human approval, never from a workstation.
+- Environments (CR-3): local Docker, on-demand dev stacks `sabeel-dev-<name>-` in the dev account, one shared
+  staging and prod. Staging and prod live in the legacy (production) account.
+- Terraform: `plan`, `apply` and `destroy` locally only for dev, in `infra/envs/dev/`. Staging and production are
+  planned and changed only by CI (GitHub Actions + OIDC), prod after human approval, never from a workstation.
 - The production account is the one documented in `docs/current/` (`0062****3945`). Never touch it.
 
 ## Stripe
@@ -43,6 +45,7 @@ This repo implements the system designed in `docs/proposed/`. The old system liv
 
 ## Git workflow
 
-- Work on a branch named `milestone/<id>-<short-name>` (e.g. `milestone/m0-scaffold`), branched from `main`.
+- Work on a branch named `milestone/<id>-<short-name>` (e.g. `milestone/m0-scaffold`), or `docs/<cr>-<short-name>`
+  for a design change (e.g. `docs/cr-3-environments`), branched from `main`.
 - Small, focused commits with clear messages. Never push to `main`; never force-push. Merge via PR.
 - Every milestone ends with: all tests green, `docs/build/progress.md` updated, and a summary of what changed.

@@ -24,7 +24,7 @@ cannot follow it stops and raises a change request.
 | ID | Milestone | 09 phase | Depends on | Model |
 |---|---|---|---|---|
 | M0 | Scaffold, tooling & CI | 0–1 | – | sonnet |
-| M1 | Terraform foundation | 1 | M0, **CR for G-1** | sonnet (IAM tasks opus) |
+| M1 | Terraform foundation | 1 | M0 | sonnet (IAM tasks opus) |
 | M2 | Data layer & migrations | 2 | M0, M1 | opus |
 | M3 | API skeleton, auth & RBAC | 3 | M2 | opus |
 | M4 | Async backbone: outbox, queues, worker, jobs | 3–4 | M2, M3 | opus |
@@ -63,7 +63,7 @@ running, so that each later task only adds code and tests.
 | M0.4 | `tests/` layout of 07 §2: `conftest.py` markers (unit, integration, contract, system, load) and a `tid` marker for Test IDs, `factories/`, `fakes/` (FrozenClock, InMemoryQueue, FakeMailer stubs), `oracles/` package; Testcontainers Postgres 18 session fixture with template databases |
 | M0.5 | `.pre-commit-config.yaml` (ruff, mypy, import-linter, gitleaks, `terraform fmt`, `uv lock --check`), `docker-compose.yml` (postgres:18; `stripe-cli` and `aws` profiles stubbed), `docker/dev.Dockerfile`, `docker/lambda-build.Dockerfile` + `scripts/build_zip.sh` (arm64 zip + sha256) |
 | M0.6 | `.github/workflows/pr.yml` stage 1 (static) + stage 2 (unit/integration) + zip build; `CODEOWNERS`, `dependabot.yml`. Verify Python 3.14 wheels on arm64 and test tools (06 B-R4, 07 T-R4) and the arm64 runner (06 OQ-B5); record findings |
-| M0.7 | Phase-0 prerequisites list (human actions, tracked here, not code): Lambda concurrency quota raise (dev account is at **10**, see G-11; the legacy account needs 1,000 per 00 R-4); cost-allocation tags (payer admin); CI and staging Stripe org sandboxes (07 §5) |
+| M0.7 | Phase-0 prerequisites list (human actions, tracked here, not code; CR-3 §8): Lambda quota raise in the legacy account to 1,000 before the first staging deploy (00 R-4) and in the dev account before parallel dev stacks; access policies on the Stripe org keys (owner, P3-3); bootstrap of the legacy account by the owner (after M1.1); cost-allocation tags (payer admin); CI and staging Stripe org sandboxes (07 §5); a personal Stripe org sandbox per developer; while the repo is public: Actions approval for outside contributors and the `production` environment with required reviewers (CR-3 §8); block the legacy payment-account routes and roll the live Stripe keys (CR-3 §8, risk of the public `docs/current/`) |
 
 **FR/NFR.** Groundwork for all; NFR-18/NFR-29 guard (T-ARC-04).
 **Test IDs.** T-ARC-01, T-ARC-03, T-ARC-04.
@@ -74,26 +74,27 @@ import-linter contracts are active and fail on a deliberate violation; B-R4 find
 
 ## M1 – Terraform foundation
 
-**Goal.** Account bootstrap and the shared, data-free infrastructure of 01 §10, applied to the dev environment, with
-module tests, lint and policy scans in CI.
+**Goal.** Account bootstrap and the shared, data-free infrastructure of 01 §10, with module tests, lint and policy
+scans in CI. The modules are applied first as a dev stack in the dev account (CR-3 §2.1); staging and prod get only
+plans until M16.
 
-**Depends on.** M0. **Blocked by G-1** (the design has no `dev` environment and uses `infra/envs/{staging,prod}`):
-a change request must define the dev environment and the `infra/` path before any apply.
+**Depends on.** M0. G-1 is resolved by [CR-3](../proposed/cr-3-environments.md): dev root `infra/envs/dev/`, one
+stack per developer. The dev account is kept (G-14) and was cleaned on 2026-12-05 (G-16).
 **Model.** sonnet; M1.1 and M1.6 opus (IAM, security boundaries).
 
 | # | Task |
 |---|---|
-| M1.1 *(opus)* | `global/bootstrap`: state bucket (`use_lockfile`, versioning, TLS-only, BPA, `prevent_destroy`), GitHub OIDC provider, `ci-plan` and `ci-apply-<env>` roles with per-env permissions boundaries, account BPA, EBS default encryption, Access Analyzer |
+| M1.1 *(opus)* | `global/bootstrap`: state bucket (`use_lockfile`, versioning, TLS-only, BPA, `prevent_destroy`), GitHub OIDC provider, `ci-plan` and `ci-apply-<env>` roles with per-env permissions boundaries, account BPA, EBS default encryption, Access Analyzer. With `environment = "dev"` it creates the `ci-dev` role limited to `sabeel-dev-*` and `sabeel-tftest-*` (CR-3 §2.3). Applied in the dev account here; the owner applies it in the legacy account |
 | M1.2 | `modules/network` (2 AZs, public/private/isolated, NAT gateway or instance by variable, `nat_az`, S3 gateway endpoint, REJECT flow logs, NACLs) + unit tests |
-| M1.3 | `modules/kms_key` (single-Region CMK, rotation, key policy from role ARNs) and `modules/bucket` (BPA, TLS-only, encryption, versioning, lifecycle) + unit tests |
+| M1.3 | `modules/kms_key` (single-Region CMK, rotation, key policy from role ARNs) and `modules/bucket` (BPA, TLS-only, encryption, versioning, lifecycle), each with the `protect` flag for `prevent_destroy` (01 §10, CR-3) + unit tests |
 | M1.4 | `modules/secrets` (empty secrets + reader resource policies, ADR-14 table) + unit tests; no values in state |
 | M1.5 | `modules/observability` part 1: SNS `ops-critical`/`ops-warning`, AWS Budget per environment with 80 %/100 % alerts (T-NFR-11); `modules/audit`: CloudTrail trail, log-file validation, S3 data events, audit bucket |
-| M1.6 *(opus)* | Env root module (per G-1 outcome) with `default_tags`, `Environment` validation and `expect_failures` tests (T-TF-02); T-TF-07 boundary checks with `iam simulate-principal-policy`; T-NFR-10 region check from `terraform show -json` |
-| M1.7 | `.tflint.hcl`, `.checkov.yaml` (only the 01 §10 allowed skips), CI stage 3 (fmt, validate, tflint, checkov, `terraform test`, plan posted to the PR) (T-TF-04); first `apply` in dev |
+| M1.6 *(opus)* | Env root modules `envs/dev` (variable `name`, state key `envs/dev/<name>/terraform.tfstate`, dev sizes of CR-3 §2.1), `envs/staging`, `envs/prod` with `default_tags`, `environment` validation (`dev`, `staging`, `prod`) and `expect_failures` tests (T-TF-02); T-TF-07 boundary checks with `iam simulate-principal-policy`; T-NFR-10 region check from `terraform show -json` |
+| M1.7 | `.tflint.hcl`, `.checkov.yaml` (only the 01 §10 allowed skips), CI stage 3 (fmt, validate, tflint, checkov, `terraform test`, plans for staging and prod posted to the PR) (T-TF-04); first dev stack applied from `infra/envs/dev` and destroyed again |
 
 **FR/NFR.** NFR-22 (us-east-1 only), NFR-24 (CloudTrail), NFR-25 (budgets); ARC-12 boundaries.
 **Test IDs.** T-TF-01 (modules of this milestone), T-TF-02, T-TF-04, T-TF-07, T-NFR-10, T-NFR-11.
-**Acceptance.** Clean `plan` for every env root (09 phase 1 exit gate); dev applied from `infra/.../envs/dev` only;
+**Acceptance.** Clean `plan` for every env root (09 phase 1 exit gate); a dev stack applies and destroys cleanly from `infra/envs/dev`;
 tflint and checkov report 0 findings; every module has at least one `*_unit_test.tftest.hcl`.
 
 ---
@@ -111,7 +112,7 @@ roles and grants, and the RDS instance in dev.
 | M2.2 | ORM models part 1: identity, RBAC, catalogue, school setup tables from the DBML (enums, minor-unit money, `uuid7` ids, `version` columns) |
 | M2.3 | ORM models part 2: enrolment, aid, attendance, membership, donations, content tables |
 | M2.4 | ORM models part 3: Stripe-linked tables (`stripe_account`, `stripe_account_ignored`, customers, attempts, subscriptions, refunds, disputes, receipts, `stripe_event`), `outbox`, `idempotency_key`, `notification`, `email_suppression`, `job_run`, `audit_event`, `ops_alert`; composite same-account FKs (05 §3) |
-| M2.5 | Alembic fresh baseline, `alembic check` gate (T-MIG-01); oracle `oracles/constraints.py` parsed from the DBML; T-MIG-02 (composite FKs, partial uniques, CHECKs), T-MIG-03 (FK indexes); reconcile the table count (G-6) |
+| M2.5 | Alembic fresh baseline, `alembic check` gate (T-MIG-01); oracle `oracles/constraints.py` parsed from the DBML; T-MIG-02 (composite FKs, partial uniques, CHECKs), T-MIG-03 (FK indexes); T-MIG-02 also compares the migrated tables with the DBML (60 tables, CR-3) |
 | M2.6 | Postgres roles `app_api`, `app_worker`, `app_jobs`, `app_migrator` and grants (05 §7); `audit_event` INSERT/SELECT only (T-MIG-04, T-NFR-06); T-TEN-04 and T-TEN-08 constraint tests; T-SM-04 status-guarded updates under concurrent writers |
 | M2.7 | `modules/database` (RDS PG 18, Multi-AZ by variable, 14-day PITR, IAM auth, CMK, managed master secret, `prevent_destroy`) + unit tests; `migrate` entrypoint (returns the revision); T-MIG-05 expand-then-contract harness (previous-release schema + seed, then upgrade) |
 
@@ -165,7 +166,7 @@ registry with `job_run` claims, and the notification row writer, all retry-safe 
 | M4.4 | `workers/sqs_router.py` with the Powertools batch processor (FIFO `skip_group_on_error`, partial failures); `adapters/aws/sqs.py`; `adapters/local` DB-polling queue for dev |
 | M4.5 | `jobs` entrypoint, job registry, `job_run (job, run_date)` claim, `JobCompleted`; `outbox-sweeper` (pending outbox, received events, queued notifications > 2 min); T-FR-25, T-CON-08, T-NFR-01, T-REC-04 |
 | M4.6 | Notification row writer used by business transactions (dedupe key, locale field, `NOTIFICATIONS_MODE` off/log) with `FakeMailer`; full sending comes in M13 |
-| M4.7 | Terraform `modules/queue` (queue + DLQ + redrive `maxReceiveCount` 5, visibility 6× timeout, TLS policy, DLQ alarm) and `modules/scheduler` (group, schedules in `America/Halifax`, role, `scheduler-dlq`) + unit tests; nightly apply tests T-TF-05; T-ARC-02 (`Op` ↔ handler ↔ key builders) |
+| M4.7 | Terraform `modules/queue` (queue + DLQ + redrive `maxReceiveCount` 5, visibility 6× timeout, TLS policy, DLQ alarm) and `modules/scheduler` (group, schedules in `America/Halifax`, role, `scheduler-dlq`) + unit tests; nightly apply tests T-TF-05 (dev account, `ci-dev` role, CR-3 §2.5); T-ARC-02 (`Op` ↔ handler ↔ key builders) |
 
 **FR/NFR.** FR-8 (jobs, placement plumbing); NFR-8 (send failure recovery), NFR-12, NFR-23.
 **Test IDs.** T-OBX-01, T-OBX-02, T-OBX-03, T-OBX-05, T-OBX-07, T-SM-06, T-CON-07, T-CON-08, T-FR-25, T-NFR-01, T-REC-04, T-ARC-02, T-TF-05.
@@ -434,7 +435,7 @@ subscriptions and their references survive.
 staging → approval → prod, migrations by CI, alias rollback, drift detection, and the staging-only system tests.
 Staging and prod changes go only through CI with human approval.
 
-**Depends on.** M1–M15 (can start earlier for staging once G-1 is resolved). **Model.** sonnet; M16.1 opus.
+**Depends on.** M1–M15 (staging can start earlier, once the owner has applied the legacy account bootstrap). The manual approval step needs G-15. **Model.** sonnet; M16.1 opus.
 
 | # | Task |
 |---|---|
@@ -442,6 +443,7 @@ Staging and prod changes go only through CI with human approval.
 | M16.2 | Root plan tests per env tfvars: reserved concurrency ≤ 56, SnapStart only in prod, NAT type, `nat_az = b` replaces only NAT/route/EIP association, throttles, secret policies (T-TF-03) |
 | M16.3 | `nightly.yml`: drift `plan -detailed-exitcode` opens an issue (T-TF-06), apply tests, Hypothesis 1,000, Schemathesis deep against staging, mutmut, thin-event fixture drift check, `pip-audit`, janitor, concurrency tests ×3 |
 | M16.4 | Custom domain without stage (T-NFR-09); alias rollback ≤ 5 min with the previous code on the new schema (T-NFR-04); SnapStart after-restore hook proved on staging (06 B-R2) |
+| M16.6 | `preview.yml` (CR-3 §2.1): manual create or destroy of a dev stack `sabeel-dev-<name>-` from a branch with `ci-dev`; hourly destroy of stacks past `ExpiresAt` (8 h); registration of the developer's Stripe sandbox and the stack's org destination (manual step if 07 OQ-T3 says no API) |
 | M16.5 | Sys-S suite on staging: real Cognito (T-FR-02), gateway public routes and 401s (T-AUZ-05), SES simulator (T-FR-27), org destination health (T-STR-15 Sys-S) |
 
 **FR/NFR.** FR-1, FR-16; NFR-5, NFR-17, NFR-26.
@@ -467,7 +469,7 @@ give the NFR-26 verdict before cutover.
 | M17.5 | Security review against the M12 Security doc: T-AUZ/T-TEN evidence pack, canary corpus run, checkov/gitleaks/pip-audit clean, coverage gate 92 %/88 % on `app/` |
 
 **FR/NFR.** NFR-2, NFR-4, NFR-5, NFR-7, NFR-10, NFR-13, NFR-14, NFR-26; FR-16.
-**Test IDs.** T-LOAD-01, T-LOAD-02, T-LOAD-03, T-LOAD-04, T-LOAD-05, T-LOAD-06, T-LOAD-07, T-NFR-02, T-NFR-05.
+**Test IDs.** T-LOAD-01, T-LOAD-02, T-LOAD-03, T-LOAD-04, T-LOAD-05, T-LOAD-06, T-LOAD-07, T-NFR-02, T-NFR-05, T-NFR-17.
 **Acceptance.** Every pre-release item of 07 §5 passes; p99 < 1 s on standard routes and < 3 s on the Stripe routes;
 0 throttles and 0 5xx at the peak minute; RDS connections ≤ 56. Prod load tests run only before cutover, with
 synthetic data deleted afterwards (07 T-8, T-R6).
@@ -483,14 +485,14 @@ synthetic data deleted afterwards (07 T-8, T-R6).
 | # | Task |
 |---|---|
 | M18.1 | ETL framework (05 §9) with dry-run report and gates; identity, Cognito lazy migration trigger (UserMigration) and bulk import plan |
-| M18.2 | ETL rules: consent (T-MIG-07), gender mapping by Hafiz Boys/Girls enrolments (T-MIG-08), aid documents to year folders (T-MIG-09); `dependants` migrated once (NFR-15) |
+| M18.2 | ETL rules: consent (T-MIG-07), gender mapping by Hafiz Boys/Girls enrolments (T-MIG-08), aid documents to year folders (T-MIG-09); `dependants` migrated once (NFR-15, T-MIG-11) |
 | M18.3 | Registry seeding with the 3 account IDs and publishable keys, ignore list for non-app accounts; mirrors rebuilt from Stripe; post-ETL secret-pattern scan |
 | M18.4 | Discount replay of every live tuition subscription, zero unexplained differences (T-MIG-10) |
 | M18.5 | Legacy backup verified with a test restore (T-MIG-06); rehearsal 1 (after the website team's GiveWP check, 00 OQ-8) and rehearsal 2 |
 | M18.6 | Cutover: freeze ≤ 1 day → ETL → enable the org destination → roll legacy keys (point of no return) → Amplify `main` to the new API → replay → reconcile; DNS by hand at the provider |
 
 **FR/NFR.** NFR-15, NFR-17, NFR-18; FR-9 (WordPress membership link), FR-15, FR-16.
-**Test IDs.** T-MIG-06, T-MIG-07, T-MIG-08, T-MIG-09, T-MIG-10.
+**Test IDs.** T-MIG-06, T-MIG-07, T-MIG-08, T-MIG-09, T-MIG-10, T-MIG-11.
 **Acceptance.** 09 phase 6 exit gate: discount replay differences all explained, backup restore-tested before the
 freeze, fix-forward only after the point of no return.
 
@@ -498,33 +500,37 @@ freeze, fix-forward only after the point of no return.
 
 ## Coverage check
 
-Checked mechanically against 07 §4 (176 test IDs), FR-1 … FR-16, NFR-1 … NFR-31 and F-01 … F-39 (script:
+Checked mechanically against 07 §4 (178 test IDs after CR-3), FR-1 … FR-16, NFR-1 … NFR-31 and F-01 … F-39 (script:
 every ID appears in at least one milestone above).
 
 | Item | Result |
 |---|---|
-| Test IDs (176) | All assigned. Split IDs: T-FR-06, T-FR-07, T-FR-21 (CRUD in M5/M6, Stripe or mail part later), T-API-04 (M3 non-Stripe, M9 Stripe), T-STR-15 and T-FR-27 (integration earlier, staging in M16) |
+| Test IDs (178) | All assigned. Split IDs: T-FR-06, T-FR-07, T-FR-21 (CRUD in M5/M6, Stripe or mail part later), T-API-04 (M3 non-Stripe, M9 Stripe), T-STR-15 and T-FR-27 (integration earlier, staging in M16) |
 | FR-1 … FR-16 | All assigned |
 | NFR-1 … NFR-31 | All assigned. NFR-1, 3, 6, 9, 16 are as-is observations used as the load profile (07 §4.5, M17) |
 | Failure matrix F-01 … F-39 | All assigned through T-STR-01 … T-STR-39 (M7–M11), audited in M11.5 |
 
 ## Gaps and design conflicts
 
-These need a decision or a change request before the affected milestone starts. Per CLAUDE.md, code does not
-work around them.
+Open gaps need the owner's decision or a change request before the affected milestone starts. Per CLAUDE.md, code
+does not work around them. Resolved gaps stay listed for traceability; [CR-3](../proposed/cr-3-environments.md)
+records the answers.
 
-| # | Gap | Affects | Proposed resolution |
-|---|---|---|---|
-| G-1 | **No dev environment in the design.** ADR-09 and 01 §10 define only `staging` and `prod`, as two deployments in the existing legacy AWS account, under `infra/envs/{staging,prod}`, with `environment` validated to `staging`/`prod` (01 §10, T-TF-02) and `ENVIRONMENT` in `local`/`ci`/`staging`/`prod` (06 §2.5). Phase 3 instructions use a separate DEV account (851725288046) and `infra/terraform/envs/dev/` | M1 onward (every apply), M16 | Change request to 00 ADR-09, 01 §10, 06 §2.5, 07 T-TF-02: add a `dev` environment in the dev account, decide the `infra/` vs `infra/terraform/` path, and how dev differs (NAT instance, single-AZ RDS, no SnapStart, lower reserved concurrency) |
-| G-2 | 07 §2 still uses multi-school fixtures (`two_schools`, `make_school`, `login_as(role, school)`, "other-school-untouched"); T-FR-24 and T-CON-09 mention schools. ADR-07 has one school and no `school_id` (08 P2-7) | M0.4, M3, M7–M8 | CR to 07: rename to purpose/account fixtures (`three_accounts`, `other-accounts-untouched`) |
-| G-3 | Public route count: 02 and 09 §5 say 9; 06 §3, 07 T-AUZ-05 and T-FR-29 context say 11; 07 "Requests to other docs" says the list stays at 9 | M3 (route walk, T-AUZ-05) | CR: fix one number and list the routes in 02 §2 as the oracle |
-| G-4 | Stripe-waiting routes: NFR-26 says 10; 02, 04, 07, 09 say 11 (08 P2-44 added the membership withdraw) | M3 (T-API-07), M17 (T-LOAD-05) | Use 11 (02 API-R2); note the stale NFR-26 text |
-| G-5 | CI org sandbox size: 07 T-3 says 4 accounts (3 + 1 unregistered); T-STR-28 says "the 5th sandbox account is deliberately unregistered" | M7.7, M8.5 | CR to 07: 4 accounts |
-| G-6 | Table count: 09 §4 says 60 tables; the 10-review-log validation (2026-11-15) says 58 | M2.5 | Count from the DBML at M2 and fix the stale number |
-| G-7 | ADR-10 and 06 §1 assume the old repo (branch `sabeel-v2`, legacy-file removal per 08 P2-46). This is a new repo | M0 | CR note: legacy removal not applicable; repo name and branch model per CLAUDE.md |
-| G-8 | **Requirements no test cites:** NFR-11 (email volume), NFR-12 (consistency), NFR-15 (`dependants` migrated once), NFR-27 (one Stripe org), NFR-31 (emails in English and Arabic). They are covered by design but no 07 row names them | M4, M7, M13, M18 | CR to 07 Req columns: NFR-12 → T-OBX/T-CON rows; NFR-27 → T-FR-23 (`not_in_org`); NFR-31 → T-FR-26; NFR-15 → a new T-MIG row for the `dependants` ETL; NFR-11 → SES quota check (observation) |
-| G-9 | Staging and prod are in the legacy (production) account, which these instructions forbid touching from a workstation. Sys-S tests, prod load tests (T-LOAD-01–04, T-NFR-02) and the cutover run only through CI with human approval | M16–M18 | Confirm the CI roles and approval flow in the G-1 CR; no local access to that account |
-| G-10 | Verification items not yet run: 00 OQ-6, OQ-7, OQ-11; 07 OQ-T1–T3; 06 OQ-B5, OQ-B6, B-R4. A failure may trigger the ADR-13 fallback or other design changes | M0.6, M7.1 | Run as spikes first; raise a CR on any failure |
-| G-11 | Dev account Lambda concurrency quota is **10** (checked 2026-12-05). The design reserves 56 per environment (01 A-9) and needs 1,000 in the legacy account (00 R-4) | M3.7 onward (any Lambda deploy) | Request a quota increase for the dev account, or set dev reserved concurrency in the G-1 CR |
-| G-12 | The Security, Migration and Ops-runbook docs don't exist yet (10-review-log §3); they gate the end of phase 4 | M12, M18 | Planned as M12 |
-| G-13 | Dev account is not empty: SAM bootstrap stack, `dev-sabeel-content` bucket, 5 Lambdas, `ProjectLauncherAPI`, an EventBridge connection, 4 IAM roles (preflight 2026-12-05). The bucket name may collide with `sabeel-<env>-` naming | M1 | Owner decides whether to delete them; Terraform must not adopt them |
+| # | Gap | Status | Affects | Resolution |
+|---|---|---|---|---|
+| G-1 | The design had no dev environment and only `infra/envs/{staging,prod}` | **Resolved** (CR-3 P3-1) | M1, M16 | On-demand dev stacks, one per developer, in the dev account; root `infra/envs/dev/` |
+| G-2 | 07 §2 still uses multi-school fixtures (`two_schools`, `make_school`, `login_as(role, school)`, other-school checks); T-FR-24 and T-CON-09 mention schools. ADR-07 has one school and no `school_id` (08 P2-7) | **Resolved** (CR-3 P3-8) | M0.4, M3, M7–M8 | Fixtures built around the 3 Stripe accounts (`three_accounts`, `other-accounts-untouched`) |
+| G-3 | Public route count 9 vs 11 | **Resolved** (CR-3 §4) | M3, M16 | 11; the 02 §2 list is the oracle |
+| G-4 | Stripe-waiting routes 10 (NFR-26) vs 11 | **Resolved** (CR-3 §4) | M3, M17 | 11; NFR-26 in `docs/current` is read as 11 |
+| G-5 | CI org sandbox 4 vs 5 accounts | **Resolved** (CR-3 P3-4) | M7.7, M8.5 | 4 for now; grows with the app accounts |
+| G-6 | Table count 60 vs 58 | **Resolved** (CR-3 §4) | M2.5 | 60 (counted from the DBML); T-MIG-02 compares table by table |
+| G-7 | ADR-10 and 06 §1 assumed the old repo | **Resolved** (CR-3 P3-6) | M0 | New repo; no legacy removal |
+| G-8 | NFR-11, 12, 15, 27, 31 cited by no test | **Resolved** (CR-3 §5) | M4, M7, M13, M17, M18 | Citations added; new T-MIG-11 and T-NFR-17 |
+| G-9 | Staging and prod live in the prod account, which no workstation may touch | **Resolved** (CR-3 P3-2) | M16–M18 | CI only; the owner applies the legacy account bootstrap once |
+| G-10 | Verification items not yet run | **Partly resolved**: OQ-6 answered by the owner (P3-3) | M0.6, M7.1 | The rest (00 OQ-7, OQ-11; 03 OQ-S6–S8; 07 OQ-T1–T3; 06 OQ-B5, OQ-B6, B-R4; 01 OQ-A8) are checks, not owner questions: run as spikes, and raise a CR on any failure |
+| G-11 | Lambda quota is 10 in both the dev and the legacy account | **Resolved in design** (CR-3 §2.4); owner actions in M0.7 | M3.7 onward | Dev stacks reserve no concurrency; legacy account raised to 1,000 before staging |
+| G-12 | The Security, Migration and Ops-runbook docs don't exist yet | Planned | M12, M18 | Written in M12 |
+| G-13 | Old experiments in the dev account | **Resolved** (CR-3 P3-5) | M1 | Deleted before deploy; never adopted by Terraform. Who deletes them and when: G-16 |
+| G-14 | The dev account (851725288046) is the only account of a personal AWS Organization, outside the Sabeel Organization: its costs are not covered by the Sabeel credits, and other developers have no access to it except through CI | **Resolved** (CR-3 P3-9) | M1 (dev bootstrap), M16.6 | Keep the dev account for now; developers use it through `preview.yml` |
+| G-15 | The repo has no GitHub remote. CI, the OIDC trust policies (which name the repo) and the manual prod approval depend on where it lives. On GitHub Free, Pro and Team, environment required reviewers work only in public repos | **Resolved** (CR-3 P3-10, P3-12): repo `Saher-Anwar/Sabeel-V2` is public, so environment required reviewers work | M0.6, M1.1, M16.1 | If the repo goes private again, a CR picks another approval mechanism before the next prod deploy |
+| G-16 | The dev account still holds the old experiments (checked 2026-12-05): the SAM bootstrap stack and bucket, `dev-sabeel-content`, an Elastic Beanstalk bucket, 5 Lambdas, the `ProjectLauncherAPI` REST API, an EventBridge connection and its secret, the `Bill_Watch` alarm and 19 IAM roles | **Resolved**: deleted 2026-12-05, `Bill_Watch` kept (CR-3 P3-11, §2.6) | First dev apply | — |
