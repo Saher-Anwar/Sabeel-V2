@@ -26,6 +26,12 @@ variable "environment" {
   }
 }
 
+variable "hosts_staging_prod" {
+  description = "Dev account only: also create the staging and prod CI roles here, until the legacy account takes them over (CR-4). Set to false when it does."
+  type        = bool
+  default     = true
+}
+
 variable "github_repository" {
   description = "owner/name of the GitHub repository whose workflows may assume the CI roles (CR-3 P3-10)."
   type        = string

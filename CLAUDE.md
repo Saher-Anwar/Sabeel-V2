@@ -8,7 +8,7 @@ This repo implements the system designed in `docs/proposed/`. The old system liv
 
 - Binding docs: `docs/proposed/00-decisions.md`, `01-architecture.md`, `02-api.md`, `03-stripe.md`,
   `04-notifications-observability.md`, `05-data-model.md` + `05-data-model.dbml`, `06-backend-structure.md`,
-  `07-testing.md`, `09-plan.md`, and the change requests (`cr-3-environments.md`). Names follow 00 "Canonical names".
+  `07-testing.md`, `09-plan.md`, and the change requests (`cr-3-environments.md`, `cr-4-staging-prod-in-dev-account.md`). Names follow 00 "Canonical names".
 - `docs/current/` describes the OLD system. Use it as reference only, never as a spec.
 - **If the code needs to differ from the design, STOP and say so.** Change the design first (a change request
   recorded in `docs/proposed/`, like CR-1/CR-2 or `cr-3-environments.md`), then the code. Open design gaps are listed in `docs/build/backlog.md` §Gaps.
@@ -27,7 +27,8 @@ This repo implements the system designed in `docs/proposed/`. The old system liv
 - Use only the `default` profile, which is the **DEV account (851725288046)**. Never use another profile.
   A PreToolUse hook (`.claude/hooks/guard-bash.sh`) and deny rules in `.claude/settings.json` enforce this.
 - Environments (CR-3): local Docker, on-demand dev stacks `sabeel-dev-<name>-` in the dev account, one shared
-  staging and prod. Staging and prod live in the legacy (production) account.
+  staging and prod. Staging and prod live in the legacy (production) account; until it is bootstrapped they use
+  the dev account (`cr-4-staging-prod-in-dev-account.md`).
 - Terraform: `plan`, `apply` and `destroy` locally only for dev, in `infra/envs/dev/`; also `plan` and `apply` (never
   `destroy`) of the dev account's bootstrap, `infra/global/bootstrap` with `environment = "dev"` (CR-3 §2.3).
   Staging and production are planned and changed only by CI (GitHub Actions + OIDC), prod after human approval, never from a workstation.

@@ -8,8 +8,8 @@ locals {
 
   oidc_host = "token.actions.githubusercontent.com"
 
-  # Environments deployed from this account (CR-3 §2.3; staging and prod share the legacy account, 08 P2-25).
-  deploy_envs = var.environment == "dev" ? ["dev"] : ["staging", "prod"]
+  # Environments deployed from this account (CR-3 §2.3); staging and prod use the dev account for now (CR-4).
+  deploy_envs = var.environment == "legacy" ? ["staging", "prod"] : concat(["dev"], var.hosts_staging_prod ? ["staging", "prod"] : [])
 
   # Per deployable environment: CI role, the GitHub environment in the OIDC subject, and the names it owns.
   # Dev also owns the throwaway sabeel-tftest- prefix of the nightly apply tests (CR-3 §2.5, T-TF-05).

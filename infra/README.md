@@ -7,7 +7,7 @@ environments by [CR-3](../docs/proposed/cr-3-environments.md).
 global/bootstrap/            once per account (M1.1): state bucket, GitHub OIDC, CI roles + boundaries, guardrails
 global/org/                  payer-admin settings (cost-allocation tags); empty
 envs/dev/                    one stack per developer in the dev account (CR-3 §2.1)
-envs/{staging,prod}/         the legacy account; same files, differences only in terraform.tfvars
+envs/{staging,prod}/         the legacy account (for now the dev account, CR-4); differences only in terraform.tfvars
 modules/<module>/            small local modules, each with tests/*_unit_test.tftest.hcl
 ```
 

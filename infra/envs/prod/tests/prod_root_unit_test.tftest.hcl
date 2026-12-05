@@ -53,13 +53,26 @@ run "prod_tfvars_plan" {
   }
 
   assert {
-    condition     = output.trail_arn != null
-    error_message = "prod owns the account trail (01 A-12)."
+    condition     = output.trail_arn == null
+    error_message = "In the dev account prod has no trail: the bootstrap has the account's one trail (CR-4)."
   }
 
   assert {
     condition     = output.secret_names["stripe/org-key-api"] == "sabeel/prod/stripe/org-key-api"
     error_message = "Secrets live under sabeel/prod/ (ADR-14)."
+  }
+}
+
+run "prod_owns_the_legacy_account_trail" {
+  command = plan
+
+  variables {
+    create_account_trail = true
+  }
+
+  assert {
+    condition     = output.trail_arn != null
+    error_message = "In the legacy account prod owns the account trail (01 A-12)."
   }
 }
 

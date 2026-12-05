@@ -43,12 +43,13 @@ run "dev_account_has_ci_dev_and_ci_plan" {
   command = plan
 
   variables {
-    environment = "dev"
+    environment        = "dev"
+    hosts_staging_prod = false
   }
 
   assert {
     condition     = keys(aws_iam_role.deploy) == ["dev"] && aws_iam_role.deploy["dev"].name == "sabeel-ci-dev"
-    error_message = "The dev account gets the ci-dev role only (CR-3 §2.3)."
+    error_message = "Without staging and prod, the dev account gets the ci-dev role only (CR-3 §2.3)."
   }
 
   assert {
@@ -74,6 +75,34 @@ run "dev_account_has_ci_dev_and_ci_plan" {
       ])
     ])
     error_message = "ci-dev trusts only the dev GitHub environment of this repo."
+  }
+}
+
+run "dev_account_hosts_staging_and_prod_for_now" {
+  command = plan
+
+  variables {
+    environment = "dev"
+  }
+
+  assert {
+    condition     = keys(aws_iam_role.deploy) == ["dev", "prod", "staging"]
+    error_message = "By default the dev account also has the staging and prod roles (CR-4)."
+  }
+
+  assert {
+    condition     = aws_iam_role.deploy["prod"].name == "sabeel-ci-apply-prod" && aws_iam_role.deploy["staging"].name == "sabeel-ci-apply-staging"
+    error_message = "Staging and prod keep their role names in the dev account (CR-4)."
+  }
+
+  assert {
+    condition     = toset(keys(aws_iam_policy.boundary)) == toset(["dev", "staging", "prod"])
+    error_message = "One boundary per environment (CR-4)."
+  }
+
+  assert {
+    condition     = length(module.account_trail) == 1 && length(aws_budgets_budget.dev_account) == 1
+    error_message = "Still one account trail and one account budget (01 A-12, CR-3 §2.1)."
   }
 }
 
