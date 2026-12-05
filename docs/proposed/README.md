@@ -10,9 +10,9 @@ All documents are **[PROPOSED]**. [00-decisions.md](00-decisions.md) is binding 
 | 03 | [03-stripe.md](03-stripe.md) | Stripe objects per use case, API version, org-key and `Stripe-Context` access, state machines, write and event paths, reconciliation, 22 enabled events, sequence diagrams, 39-row failure matrix |
 | 04 | [04-notifications-observability.md](04-notifications-observability.md) | Notification architecture and catalogue (24 rows); logs, metrics, SLOs, the single alarm list, audit, dashboards |
 | 05 | [05-data-model.md](05-data-model.md) | PostgreSQL design: domains, tenancy, indexes, concurrency, workflow state machines, retention, DynamoDB retirement, old → new data mapping |
-| 05 | [05-data-model.dbml](05-data-model.dbml) | The schema (58 tables). To view it, paste the file into <https://dbdiagram.io/d> |
+| 05 | [05-data-model.dbml](05-data-model.dbml) | The schema (60 tables). To view it, paste the file into <https://dbdiagram.io/d> |
 | 06 | [06-backend-structure.md](06-backend-structure.md) | Repository tree, layers and import rules, transactions, outbox and Stripe gateway structure, entrypoints, Docker, tooling and CI stages |
-| 07 | [07-testing.md](07-testing.md) | Test levels, tools, layout and the full test catalogue (FR, API, tenant, Stripe failure matrix, state machines, concurrency, NFR, migrations, Terraform), coverage and CI tiers |
+| 07 | [07-testing.md](07-testing.md) | Test levels, tools, layout and the full test catalogue (FR, API, account isolation, Stripe failure matrix, state machines, concurrency, NFR, migrations, Terraform), coverage and CI tiers |
 | 08 | [08-cost.md](08-cost.md) | Monthly cost per environment at 1×, 3× and 10× load, assumptions, comparison with the as-is bill, savings options, cost risks |
 | 09 | [09-plan.md](09-plan.md) | The combined plan in four pages: summary, decisions, services and main diagram, Stripe model, stack, cost, testing, traceability, build order, risks and open questions |
 | 10 | [10-review-log.md](10-review-log.md) | Lead-architect consistency review of 2026-11-15: every change made across 00 – 08 and why, the hand-off register for docs not yet written, validation results |

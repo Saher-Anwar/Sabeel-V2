@@ -58,7 +58,7 @@ Owner answers and read-only checks on 2026-11-12 resolved the earlier 38 combine
 
 | # | Topic | Question | Source |
 |---|---|---|---|
-| 1 | Stripe | Membership: the owner says it is sold through this app, but Stripe shows 0 programs Checkout completions in ≈30 days and WordPress-form metadata on recent subscriptions (conflict C-1) | 08 Q-1 |
+| 1 | Stripe | Membership: the owner says it is sold through this app, but Stripe shows 0 programs Checkout completions in ≈30 days and WordPress-form metadata on recent subscriptions (conflict C-1). Resolved for the rebuild 2026-12-04: app only, WordPress form retired | 08 Q-1, P2-2 |
 | 2 | Auth | Roles: the owner says only an Admin assigns them; the code lets any signed-in user (and Teacher/Accounting) do it (conflict C-2) | 08 Q-13 |
 | 3 | Stripe | Default API version of each account (Dashboard > Workbench) | 08 Q-5 (sub-question) |
 | 4 | Ops | Cause of the 41,199-request day and the 2,285-request minute on ClassroomEnrollment (owner suspects start of school, but finds the number odd) | 08 Q-18 |

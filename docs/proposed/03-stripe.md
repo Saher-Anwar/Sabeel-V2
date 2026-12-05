@@ -19,16 +19,16 @@ Labels: [CONFIRMED] = seen in one of those sources · [INFERRED] = deduced (sour
 | D-8 | A redirect never changes state. The client polls `GET /v1/checkout-sessions/{id}` (02 §3.1; `id` = the attempt id), which can run the same sync as the worker | The return page may never load | STR-15 |
 | D-9 | Daily reconciliation for every account, also on demand, including an event gap-fill. It fixes forward transitions automatically and raises an alert for anything else | Covers lost events and drift | STR-2/3/4, MON-3, FR-8 |
 | D-10 | Dunning uses Stripe Smart Retries (the owner kept the default), and the app sends the emails with a link to Stripe's hosted invoice page | Q-5: Stripe sends no customer emails | STR-16, STR-17 |
-| D-11 | Never pass `payment_method_types`. The allowed methods come from a Payment Method Configuration on each account | Dynamic payment methods (stripe-best-practices) | STR-24 |
+| D-11 | Never pass `payment_method_types`. The allowed methods come from a Payment Method Configuration on each account: card, Apple Pay, Google Pay and Link only, no bank debit (owner, 08 P2-31) | Dynamic payment methods (stripe-best-practices) | STR-24 |
 | D-12 | No local ledger. Totals and receipts are computed from attempts, refunds and disputes | Stripe is the money ledger | DM-13 |
-| D-13 | Stripe Tax stays off (no `automatic_tax`) until OQ-S5 is answered | No tax registration exists, and enabling it without one collects nothing | stripe-best-practices tax rule |
+| D-13 | Stripe Tax stays off (no `automatic_tax`, no product tax codes): no GST/HST on any product, as today (owner, 08 P2-35) | No tax registration exists, and the owner keeps the fees untaxed (R-S9) | stripe-best-practices tax rule |
 
 ## 1. Stripe objects per use case
 
 | # | Use case | Account (`purpose`) | Stripe objects | Called by (key) | Local record | Issues |
 |---|---|---|---|---|---|---|
-| U-1 | One-time donation, any amount (FR-6) | `donations` | Customer · Checkout `mode=payment` (embedded) with inline `price_data` on the registered Product · PaymentIntent (created by Checkout) | `api` | `payment_attempt` `donation` | STR-11, STR-15 |
-| U-2 | Recurring donation, any amount (FR-6) | `donations` | Checkout `mode=subscription` with recurring `price_data` · Subscription · Invoice | `api`. Amount changes: `worker` via the outbox | attempt → `stripe_subscription` | API-8 |
+| U-1 | One-time donation, any amount (FR-6) | `donations` | Customer · Checkout `mode=payment` (embedded) with inline `price_data` on the registered Product · PaymentIntent (created by Checkout). **Guest (08 P2-14):** `POST /v1/public/checkout-sessions` after a Turnstile check; no Customer (`customer_creation=if_required`), `customer_email` from the request, `billing_address_collection=required` for the CRA receipt | `api` | `payment_attempt` `donation` (guest: `guest_email`, no payer) | STR-11, STR-15 |
+| U-2 | Recurring donation, any amount (FR-6); signed-in donors only (08 P2-14) | `donations` | Checkout `mode=subscription` with recurring `price_data` · Subscription · Invoice | `api`. Amount changes: `worker` via the outbox | attempt → `stripe_subscription` | API-8 |
 | U-3 | Scheduled donation on set dates (FR-6) | `donations` | SetupIntent (Payment Element) · one PaymentIntent per date (`confirm`, `off_session`) | `api` (setup) · `worker` (charge) | attempt `setup`; attempt `scheduled_donation` per schedule item | STR-10, STR-14 |
 | U-4 | Membership (FR-9) | `membership` | Checkout `mode=subscription` with the registered Price · Subscription · Invoice | `api` | attempt → `stripe_subscription` (`origin=app`) | STR-11, C-1 |
 | U-5 | Card on file for a school application (FR-2) | school | Customer · SetupIntent `usage=off_session` (Payment Element) | `api` | attempt `setup`; the application stores the `pm_` | STR-24 |
@@ -41,7 +41,7 @@ Labels: [CONFIRMED] = seen in one of those sources · [INFERRED] = deduced (sour
 | U-12 | Cancellation (FR-5, FR-6) | any | Subscription update (`cancel_at_period_end`) or cancel | `worker` via the outbox, after approval | `cancellation_request` (05) + the subscription's flag | STR-20 |
 | U-13 | Refund | any | Refund, Charge | Staff in the Dashboard; mirrored here | `refund` | STR-21 |
 | U-14 | Dispute | any | Dispute | Stripe raises it, staff respond in the Dashboard; mirrored here | `dispute` | STR-21 |
-| U-15 | CRA receipt, for app-created donations only (Q-3) | `donations` | none; amounts come from the mirrored PaymentIntent or Invoice | `worker` via the outbox | `tax_receipt` (05) | STR-6, DM-14 |
+| U-15 | CRA receipt, for app-created donations only (Q-3) | `donations` | none; amounts come from the mirrored PaymentIntent or Invoice. A guest receipt takes the donor name and address from the Checkout billing details and goes to `guest_email` (08 P2-14) | `worker` via the outbox | `tax_receipt` (05) | STR-6, DM-14 |
 
 **Rules for every call.**
 - **Amounts:** the server sets every amount: products, programs and book fees come from Postgres. A donation amount is bounded by the product's `min`/`max` and must be in `cad` (STR-11, STR-25, API-6, API-8).
@@ -65,7 +65,7 @@ Labels: [CONFIRMED] = seen in one of those sources · [INFERRED] = deduced (sour
 **Upgrade process** (`upgrade-stripe`):
 1. Take monthly endive releases at most quarterly, and each new major within 6 months.
 2. Read the changelog for Payments, Billing and Checkout between the two versions.
-3. Bump the SDK and the constant in one PR. CI runs the org-sandbox suite (two school accounts) and the thin-event contract tests (`stripe trigger`).
+3. Bump the SDK and the constant in one PR. CI runs the org-sandbox suite (the three app accounts) and the thin-event contract tests (`stripe trigger`).
 4. Soak in staging for at least 7 days with reconciliation green.
 5. Deploy to prod. Rollback is a redeploy of the previous artifact: the version is sent per request, so nothing in Workbench changes.
 
@@ -73,7 +73,7 @@ Stripe IDs are stored as `varchar(255)`, case-sensitive (the `upgrade-stripe` ch
 
 ## 3. Account access (CR-1)
 
-### 3.1 Per-tenant client
+### 3.1 Per-account client
 
 ```
 # app/adapters/stripe/: the only package allowed to import stripe (import-lint, ADR-06 c); stripe_for() = StripeGateway.call (06 §2.4)
@@ -107,18 +107,18 @@ def stripe_for(ref: StripeAccountRef, op: str) -> ScopedStripe:
 | Accounts; Event destinations | – | R | `GET /v1/account` checks; the 15-minute destination health check (org level, no context) |
 | Never, on either key | refund writes, payouts, transfers, balance, account settings, API keys, webhook or destination writes, Connect, Issuing, Treasury | | ADR-06 |
 
-### 3.3 Tenant ↔ account enforcement (implements ADR-07 c)
+### 3.3 Account enforcement (implements ADR-07 c)
 
 | # | Rule | Enforced by | On violation |
 |---|---|---|---|
-| E-1 | The account is derived on the server: subject → school → that school's active account. Donations use `donations`, membership uses `membership` | Resolver in the payments module; no request field names an account | Not possible: there is no input to tamper with |
-| E-2 | Only `active` rows in the environment's mode reach Stripe | `stripe_for` | `AccountNotActive` → 409 "payments unavailable for this school"; that account's outbox rows are `paused` |
-| E-3 | A row stays bound to the account it was created on | Composite FK `(stripe_account_ref, school_id)` (ADR-07 layer 4); the worker uses the ref stored on the row | DB error and alarm |
+| E-1 | The account is derived on the server from the subject's purpose: tuition and book fees use the active `school` account, donations use `donations`, membership uses `membership` (one school, 08 P2-7) | Resolver in the payments module; no request field names an account | Not possible: there is no input to tamper with |
+| E-2 | Only `active` rows in the environment's mode reach Stripe | `stripe_for` | `AccountNotActive` → 409 "payments unavailable"; that account's outbox rows are `paused` |
+| E-3 | A row stays bound to the account it was created on | `stripe_account_ref` FK and the `(…, stripe_account_ref)` parent links (ADR-07 layer 4, 05 §3); the worker uses the ref stored on the row | DB error and alarm |
 | E-4 | An event acts only on rows of its own account | Lookup by `(stripe_account_ref, stripe_object_id)`, with the ref taken from the verified `context` | Event `ignored`. If `metadata.sabeel_ref` names a row on another account, `cross_account` security alarm |
 | E-5 | Customers belong to one account | `UNIQUE (stripe_account_ref, app_user_id)` | The existing customer is reused |
-| E-6 | Staff act only within their scope | RBAC scope `school:<id>` (ADR-08) | 403 |
+| E-6 | Staff act only within their role | Deny-by-default RBAC (ADR-08) | 403 |
 
-### 3.4 School onboarding, verification, deactivation
+### 3.4 Account registration, verification, deactivation
 
 The worker verifies a `pending` row with `GET /v1/account` under its context (outbox op `account_verify`). The admin UI then runs the publishable-key probe through `POST /v1/admin/stripe-accounts/{id}/probe` and `…/confirm-probe` (02 §3.1, diagram §11.7). The row becomes `active` when both have passed (`verified_at` and `pk_verified_at` set).
 
@@ -128,9 +128,9 @@ The worker verifies a `pending` row with `GET /v1/account` under its context (ou
 | Identity | `id` equals the registered `acct_` | `id_mismatch` |
 | Mode | The environment's org key, and `pk_live_` in prod or `pk_test_` elsewhere. Mode is checked this way because the v1 Account object has no `livemode` field [INFERRED] | `mode_mismatch` |
 | Can charge, country, currency | `charges_enabled`, `country = CA`, `default_currency = cad` | `charges_disabled` / `country` / `currency` |
-| Uniqueness | At most 1 active row per school and per org purpose (ADR-07 b) | `duplicate` |
+| Uniqueness | At most 1 active row per purpose (ADR-07 b) | `duplicate` |
 | `pk_` belongs to the account | `api` creates a SetupIntent under the context; the browser retrieves it with the registered `pk_`; `api` then cancels it | `pk_mismatch` |
-| Dashboard checklist (manual) | Payment Method Configuration set (OQ-S1), failed-payment setting recorded (OQ-S2), portal default configuration, Stripe customer emails off (Q-5) | recorded by the org admin |
+| Dashboard checklist (manual) | Payment Method Configuration set to card, Apple Pay, Google Pay and Link (08 P2-31); "after all retries fail": schools "mark the subscription as unpaid", donations and programs "cancel the subscription" (08 P2-32, P2-33); portal default configuration, Stripe customer emails off (Q-5) | recorded by the org admin |
 
 - **Health:** reconciliation calls `GET /v1/account` daily for each account. After 3 consecutive auth, permission or not-found failures (5xx and 429 don't count), the account goes `active → pending` (`unreachable`) and an alarm fires.
 - **Deactivation** (ADR-06 e, `POST /v1/admin/stripe-accounts/{id}/deactivate`, synchronous):
@@ -148,8 +148,8 @@ The worker verifies a `pending` row with `GET /v1/account` under its context (ou
   3. The registry is seeded with `acct_` and `pk_` only.
   4. The org destination is enabled before the legacy endpoints are disabled; dedup by event ID absorbs the overlap.
   5. Events are replayed per account from the freeze start.
-  6. Every legacy key is rolled with expiry at the end of the 24-hour rollback window.
-  7. The DynamoDB items, the `StripeCredentials` secret and the KMS alias are deleted when the window ends (STR-1, STR-13, STR-26, ARC-1, ARC-17, NFR-18).
+  6. Every legacy key is rolled with expiry 24 hours later: a grace period for GiveWP to switch keys (00 OQ-8), not a rollback window. There is no going back to the old system (08 P2-8).
+  7. The DynamoDB items, the `StripeCredentials` secret and the KMS alias are deleted when the rolled keys expire, after the legacy backup has been verified (STR-1, STR-13, STR-26, ARC-1, ARC-17, NFR-18).
 
 ## 4. Source of truth and local state machines
 
@@ -259,7 +259,7 @@ stateDiagram-v2
     warning_closed --> [*]
 ```
 
-**School Stripe account connection** (ADR-07 b, plus one automatic transition, `unreachable`, see Requests):
+**Stripe account registry row** (ADR-07 b, plus one automatic transition, `unreachable`, see Requests):
 
 ```mermaid
 stateDiagram-v2
@@ -312,12 +312,12 @@ stateDiagram-v2
 | Reply to Stripe | **200** once the row is committed, rejections included. **400** only when the signature fails. **503** only when Postgres is unreachable, so that Stripe retries (for up to 3 days in live mode [CONFIRMED]). Handler errors never reach Stripe (STR-2, STR-3, STR-7) |
 | Ordering | Stripe does not guarantee order [CONFIRMED]. FIFO serialises processing per object. Correctness comes from re-fetching under a row lock and applying only forward transitions (§4) |
 | Worker | Batch 5 (01 §4), `ReportBatchItemFailures` with the FIFO processor (06 §3), visibility backoff 30 s × 2ⁿ. Inside one transaction: lock the `stripe_event` row and the local row with `FOR UPDATE`, or with `pg_advisory_xact_lock(hash(account_ref, object_id))` when no row exists yet. Fetch the related object under that context (a GET only, so no money moves inside the transaction), `apply`, insert outbox rows, set the event to `processed`. `lock_timeout` 5 s |
-| Objects we did not create | No local row and no `sabeel_ref` → `ignored` (GiveWP, WordPress; STR-32). Subscriptions on the `membership` account are mirrored with `origin=external` and matched to an `app_user` by customer email; no match → a finding (ADR-13, C-1) |
+| Objects we did not create | No local row and no `sabeel_ref` → `ignored` (GiveWP, WordPress; STR-32). On the `membership` account, the legacy WordPress-form subscriptions are linked once during cutover (`origin=external`, matched by customer email and confirmed by an admin). After cutover, a subscription there without `sabeel_ref` is mirrored as `origin=external`, raises a finding and grants no membership (ADR-13, 08 P2-2) |
 | Retention | `stripe_event` rows are kept for 13 months, the same as Stripe's event summaries |
 
 ## 7. Status for the client (redirects are not trusted)
 
-- **Return URL:** carries only `attempt_id`. The page polls `GET /v1/checkout-sessions/{id}` (owner check) every 1–2 s for up to 30 s. After that it shows "processing, we'll email you".
+- **Return URL:** carries only `attempt_id`. The page polls `GET /v1/checkout-sessions/{id}` (owner check; guests: `GET /v1/public/checkout-sessions/{id}`, status only, 08 P2-14) every 1–2 s for up to 30 s. After that it shows "processing, we'll email you".
 - **Poll-triggered sync:** if the attempt is not terminal and `last_synced_at` is more than 5 s old, `api` runs `sync_attempt()` on the Checkout Session. This is the same lock, fetch and `apply` code the worker runs. Attempts backed by a PaymentIntent are synced only by the worker.
 - **No push channel:** no requirement needs one.
 
@@ -334,13 +334,13 @@ stateDiagram-v2
 
 ## 9. Reconciliation
 
-Runs daily at 03:30 `America/Toronto` (Scheduler, ADR-04) for every `active` account. It can also be run on demand (`POST /v1/admin/stripe-accounts/{id}/reconcile`) and after incidents. Findings are stored in `reconciliation_finding`, without PII.
+Runs daily at 03:30 `America/Halifax` (Scheduler, ADR-04) for every `active` account. It can also be run on demand (`POST /v1/admin/stripe-accounts/{id}/reconcile`) and after incidents. Findings are stored in `reconciliation_finding`, without PII.
 
 | # | Check | Stripe calls per account | Fixed automatically | Raises an alert |
 |---|---|---|---|---|
 | R-1 | Event gap-fill | `GET /v2/core/events` from the watermark minus 48 h, enabled types only | Insert missing `stripe_event` rows (`source = reconcile`) and enqueue them | Any missing event, which means delivery is broken |
 | R-2 | Local rows not terminal after 1 h (attempts, subscriptions, refunds, disputes) | Retrieve each | Forward transitions, through the same `apply` | Backward differences (local terminal, Stripe not) |
-| R-3 | Live subscriptions | List the non-canceled ones | Create or link mirror rows through `sabeel_ref`; mirror external memberships | A Stripe subscription whose `sabeel_ref` does not resolve; a locally live one missing in Stripe |
+| R-3 | Live subscriptions | List the non-canceled ones | Create or link mirror rows through `sabeel_ref`; mirror subscriptions without `sabeel_ref` on the membership account as `origin=external`, with no membership grant (08 P2-2) | A Stripe subscription whose `sabeel_ref` does not resolve; a locally live one missing in Stripe |
 | R-4 | Charges, refunds, disputes created in the last 3 days | 3 lists | Upsert refund and dispute rows, linked by charge | A charge with `sabeel_ref` but no attempt; 2 succeeded attempts for one subject (STR-22) |
 | R-5 | Amount and currency | – (from R-2 and R-4) | – | Any mismatch (`needs_review`) |
 | R-6 | `pending` attempts with no Stripe ID after 24 h | List by customer and creation window | Link by `sabeel_ref`, or set `canceled` | – |
@@ -451,7 +451,7 @@ sequenceDiagram
         S-->>W: v1.invoice.paid → active, dunning cleared
     else retries exhausted
         S-->>W: v1.customer.subscription.updated (unpaid) or .deleted (canceled)
-        W->>DB: unpaid or canceled + notification rows to the school's payment_alerts list and the parent
+        W->>DB: unpaid or canceled + notification rows to the tuition_payment_alerts list and the parent
     end
 ```
 
@@ -555,7 +555,7 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     autonumber
-    participant SC as Scheduler 03:30 America/Toronto
+    participant SC as Scheduler 03:30 America/Halifax
     participant J as jobs
     participant DB as Postgres
     participant S as Stripe (Stripe-Context per account)
@@ -577,7 +577,7 @@ sequenceDiagram
     J->>O: alerts: mismatches, backward differences, orphans, duplicates, dead rows
 ```
 
-### 11.7 School onboarding and deactivation
+### 11.7 Account registration and deactivation
 
 ```mermaid
 sequenceDiagram
@@ -589,7 +589,7 @@ sequenceDiagram
     participant W as worker
     participant S as Stripe (Stripe-Context = school account)
     OA->>SD: add or create the account in the org, Dashboard checklist
-    OA->>A: POST /v1/admin/stripe-accounts {acct_, pk_, purpose, school_id}
+    OA->>A: POST /v1/admin/stripe-accounts {acct_, pk_, purpose}
     A->>DB: tx: stripe_account pending + outbox account_verify
     A-->>OA: 202 operation
     W->>S: GET /v1/account (verification op allowed while pending)
@@ -659,7 +659,7 @@ flowchart LR
         Q["SQS FIFO<br/>stripe-events, outbox"]
         PG[("Postgres<br/>stripe_account, stripe_customer, payment_attempt,<br/>stripe_subscription, refund, dispute,<br/>stripe_event, outbox, reconciliation_finding")]
     end
-    subgraph ST["Stripe organization: one account per purpose or school"]
+    subgraph ST["Stripe organization: donations, membership and school accounts"]
         OBJ["Customers, Checkout Sessions, SetupIntents,<br/>PaymentIntents, Subscriptions, Invoices,<br/>Refunds, Disputes, Products, Prices, Coupons"]
         DEST["Org event destination<br/>thin, organization members"]
     end
@@ -687,7 +687,7 @@ Card entry happens only in Stripe iframes (embedded Checkout, Payment Element), 
 
 ## 13. Failure matrix
 
-"Alert?" names the ops alarm in 04 §2.4 (thresholds live there) or the school's `payment_alerts` staff list (04 §1.3). Each test ID (T-STR-nn) is a scenario in the CI org-sandbox suite, using the test cards [CONFIRMED, docs.stripe.com/testing], Stripe test clocks, `stripe trigger` and a fault-injecting transport.
+"Alert?" names the ops alarm in 04 §2.4 (thresholds live there) or the payment alerts staff list (`tuition_payment_alerts` or `payment_alerts`, 04 §1.3). Each test ID (T-STR-nn) is a scenario in the CI org-sandbox suite, using the test cards [CONFIRMED, docs.stripe.com/testing], Stripe test clocks, `stripe trigger` and a fault-injecting transport.
 
 | ID | Scenario | Detection | System behaviour | Final local state | User sees | Notification | Alert? | Test ID |
 |---|---|---|---|---|---|---|---|---|
@@ -707,22 +707,22 @@ Card entry happens only in Stripe iframes (embedded Checkout, Payment Element), 
 | F-14 | Out-of-order events | Expected | Re-fetch the latest state under the lock; forward-only; stale data ignored | Latest Stripe state | – | – | N (metric `stale_transition`) | T-STR-14 (shuffled delivery) |
 | F-15 | Missing event, or destination disabled | R-1 finds unseen IDs; destination health check every 15 min | Enqueue what was missed; R-2 sync | Converges within 24 h; alarm within 15 min | Delayed status | – | Y (`stripe-destination-disabled`, `reconciliation-mismatch`) | T-STR-15 |
 | F-16 | Double submit or concurrent requests | Client `Idempotency-Key`; the `uq_attempt_live_*` partial indexes (05); `FOR UPDATE` on the subject | The second call gets the same attempt and the open session's `client_secret` | One attempt | Same checkout | – | N | T-STR-16 (parallel POSTs) |
-| F-17 | Partial refund | `charge.refunded` | Refund row; `amount_refunded`; receipt replaced for the net amount; book fee `partially_refunded` | refund `succeeded`; attempt stays `succeeded` | Refund in the history | Payer email | N | T-STR-17 |
-| F-18 | Full refund | `charge.refunded` | Receipt void; book fee `refunded`. Subscriptions are not changed (staff cancel separately) | refund `succeeded` | Refund in the history | Payer email | N | T-STR-18 |
+| F-17 | Partial refund | `charge.refunded` | Refund row; `amount_refunded`; receipt cancelled and replaced for the net amount, and an issued yearly combined receipt that lists it is voided and reissued from the live receipts (08 P2-34); book fee `partially_refunded` | refund `succeeded`; attempt stays `succeeded` | Refund in the history | Payer email | N | T-STR-17 |
+| F-18 | Full refund | `charge.refunded` | Receipt void, and an issued yearly combined receipt that lists it is voided and reissued from the live receipts (08 P2-34); book fee `refunded`. Subscriptions are not changed (staff cancel separately) | refund `succeeded` | Refund in the history | Payer email | N | T-STR-18 |
 | F-19 | Refund failed | `refund.updated` with status `failed` | Effects reversed (receipt reinstated) | refund `failed` | – | Staff | Staff email (`payment_alerts`) | T-STR-19 |
 | F-20 | Dispute opened | `charge.dispute.created` | Dispute row; receipt on hold | `needs_response` or `warning_needs_response` | – | Staff, with the due date | Staff email (`payment_alerts`) | T-STR-20 (4061 2199 4639 3810; inquiry 4000 0000 0000 1976) |
 | F-21 | Dispute won | `charge.dispute.closed` (won) | Hold released | `won` | – | Staff | N | T-STR-21 (`winning_evidence`) |
-| F-22 | Dispute lost | `charge.dispute.closed` (lost) | Receipt void; book fee `disputed_lost` (staff decide what is owed); totals net | `lost` | – | Staff | Staff email (`payment_alerts`) | T-STR-22 (`losing_evidence`) |
+| F-22 | Dispute lost | `charge.dispute.closed` (lost) | Receipt void, and an issued yearly combined receipt that lists it is voided and reissued from the live receipts (08 P2-34); book fee `disputed_lost` (staff decide what is owed); totals net | `lost` | – | Staff | Staff email (`payment_alerts`) | T-STR-22 (`losing_evidence`) |
 | F-23 | Subscription `past_due` | `invoice.payment_failed`; subscription updated | Email once per invoice attempt; membership kept during retries; tuition flagged | subscription `past_due` | "Payment failed, update your card" | Payer | N | T-STR-23 (test clock) |
-| F-24 | Subscription `unpaid` | Subscription updated | Membership ends. Tuition: school admin notified, enrolment unchanged (OQ-S3) | `unpaid` | "Membership suspended" or "Tuition overdue" | Payer + school admin | N | T-STR-24 |
+| F-24 | Subscription `unpaid` | Subscription updated | Tuition (the schools account marks unpaid, 08 P2-32): parent and school admin notified, enrolment unchanged until an admin drops the child or payment is arranged. Membership: not expected, since the programs account cancels (08 P2-33); if seen, the membership ends | `unpaid` | "Membership suspended" or "Tuition overdue" | Payer + school admin | N | T-STR-24 |
 | F-25 | Subscription `canceled` (retries, Dashboard or an approved request) | `customer.subscription.deleted` | Membership ends at `ended_at`; cancellation request closed; school admin notified | `canceled` | Canceled | Payer (+ admin) | N | T-STR-25 |
 | F-26 | Currency or amount mismatch | `apply` compares with the frozen parameters; R-5 | Stripe's outcome is recorded; effects are held | attempt `succeeded` + `needs_review` | "Received, under review" | Finance staff | Staff email (`payment_alerts`) | T-STR-26 |
 | F-27 | API version mismatch | CI gate; the response `Stripe-Version` differs from the pin (metric); 400 for an unknown version | Deploy blocked; at runtime the outbox row goes `dead` | Unchanged | 503 | – | Y (`outbox-dead`; CI blocks the deploy) | T-STR-27 |
-| F-28 | Event from an unknown account | Not found in the registry | 200, `rejected_unknown_account` | Only the event row | – | – | Y (`stripe-event-unknown-account`) | T-STR-28 |
+| F-28 | Event from an unknown or ignored account | Not found in the registry | 200, `rejected_unknown_account`. If the account is on the ignore list (08 P2-5): 200, metric `ignored_account`, no row, no alarm | Only the event row (none if ignored) | – | – | Y (`stripe-event-unknown-account`), not for ignored accounts | T-STR-28 |
 | F-29 | Event from a pending or deactivated account | Registry status | 200, `rejected_pending` or `rejected_deactivated`; no state change | Only the event row | – | – | Dashboard (`stripe-event-inactive-account`); staff email if a payment completes on a deactivated account | T-STR-29 |
 | F-30 | Request without `Stripe-Context` | The adapter refuses before sending; CI recording transport | Not retried; outbox row `dead` | Unchanged | 503 | – | Y (`outbox-dead`) | T-STR-30 |
-| F-31 | Tenant/account mismatch | Composite-FK violation; `cross_account` (E-4); RBAC | Write rejected; event `ignored` | Unchanged | 403 or 409 | – | Y, Sev1 (`stripe-cross-account`) | T-STR-31 (cross-school suite) |
-| F-32 | Account removed from the org | 403 or 404 under that context [UNKNOWN shape, OQ-S6]; health check | After 3 failures the account goes `pending` (`unreachable`); its outbox rows are `paused`; checkouts for that school get 409 | account `pending` | "Payments unavailable for this school" | Org admin | Y (`reconciliation-mismatch`, kind `account_health`) | T-STR-32 (sandbox: remove the account) |
+| F-31 | Account mismatch | FK or parent-link violation; `cross_account` (E-4); RBAC | Write rejected; event `ignored` | Unchanged | 403 or 409 | – | Y, Sev1 (`stripe-cross-account`) | T-STR-31 (account-isolation suite) |
+| F-32 | Account removed from the org | 403 or 404 under that context [UNKNOWN shape, OQ-S6]; health check | After 3 failures the account goes `pending` (`unreachable`); its outbox rows are `paused`; checkouts on that account get 409 | account `pending` | "Payments unavailable" | Org admin | Y (`reconciliation-mismatch`, kind `account_health`) | T-STR-32 (sandbox: remove the account) |
 | F-33 | Org key revoked, or the old key expired too early | 401 | Reload the secret once. Still 401 → payment routes 503, outbox `paused`. Events are still received, because the signing secret is separate | Unchanged | 503 | – | Y, Sev1 (`stripe-api-errors`, `outbox-dead`) | T-STR-33 |
 | F-34 | Permission denied | 403 | Not retried; outbox `dead`. Not cached by Stripe, so the same key can be used after the fix (within 24 h) | Unchanged | 503 | – | Y (`stripe-permission-error`) | T-STR-34 |
 | F-35 | 400 `idempotency_error` | 400 | No retry and no new key; row `dead`; fix the bug, then reconcile by hand | `pending` | 503 or delayed | – | Y (`outbox-dead`) | T-STR-35 |
@@ -781,7 +781,7 @@ Other issues closed here: ARC-1, ARC-7, ARC-17, API-6, API-8, API-10, API-11, DM
 - **The worker creating Checkout Sessions through the outbox:** the worker key would need Checkout write access, and the payer is present anyway.
 - **A local ledger table:** it would duplicate Stripe's balance transactions, and no FR needs accounting.
 - **Refunds started by the app, or automatic refund of duplicates:** ADR-06 grants no refund write, and 12 refunds in 30 days are manageable by hand.
-- **Stripe-sent dunning emails:** a per-account Dashboard setting that every new school would need, and emails would then come from two channels.
+- **Stripe-sent dunning emails:** a per-account Dashboard setting that every account would need, and emails would then come from two channels.
 - **Subscription Schedules for deferred tuition:** they need an extra permission, and the outbox + `jobs` path is already idempotent.
 - **Enforcing an IP allowlist of Stripe's addresses on the events route:** a stale list could reject real events and disable the org-wide destination. It is a metric only.
 - **Pushing updates over WebSockets:** no FR needs real time; polling for up to 30 s is enough.
@@ -791,26 +791,28 @@ Other issues closed here: ARC-1, ARC-7, ARC-17, API-6, API-8, API-10, API-11, DM
 | # | Risk | Mitigation |
 |---|---|---|
 | R-S1 | Org keys, org destinations and v1 thin events are recent (00 R-9) | Prove T-STR-01 to T-STR-39 in the staging org sandbox before cutover; ADR-13 fallback |
-| R-S2 | A new, low-volume school account has the 10,000 reads a month minimum | Reconciliation uses about 10–50 reads per account per day; metric per account |
+| R-S2 | A low-volume account has the 10,000 reads a month minimum | Reconciliation uses about 10–50 reads per account per day; metric per account |
 | R-S3 | An email can be sent twice (crash between SES and the commit) | The copy is identical; the window is milliseconds |
 | R-S4 | A FIFO poison message blocks its object's group until the DLQ, about 15 min | Only that one object is blocked; DLQ alarm; manual redrive |
 | R-S5 | Row locks are held during a Stripe GET | `lock_timeout` 5 s; FIFO already serialises per object |
-| R-S6 | External membership subscriptions are matched by email and may match the wrong user | A finding instead of a guess; admin links it by hand |
-| R-S7 | Dynamic payment methods may enable pre-authorized debit for tuition, which settles over days | `processing` state handled; OQ-S1 can restrict it with a configuration |
-| R-S8 | The failed-payment setting differs per account | Handlers support `unpaid`, `canceled` and staying `past_due`; Dashboard checklist (OQ-S2) |
+| R-S6 | Legacy WordPress-form subscriptions are matched by email at cutover and may match the wrong user | Each match is confirmed by an admin; unmatched ones become findings. After cutover only app-created subscriptions grant membership (08 P2-2) |
+| R-S7 | Dynamic payment methods may enable pre-authorized debit for tuition, which settles over days | The configuration allows cards and wallets only (08 P2-31); the `processing` state stays handled |
+| R-S8 | The failed-payment setting differs per account (schools: unpaid; donations and programs: cancel; 08 P2-32, P2-33) | Handlers support `unpaid`, `canceled` and staying `past_due`; the Dashboard checklist sets and records it |
+| R-S9 | No GST/HST is collected (08 P2-35); the answer was given without an accountant's confirmation | If the fees turn out to be taxable: GST/HST registration number, a tax code per product and `automatic_tax` on Checkout and subscriptions |
 
 ## Open Questions
 
 | # | Question | Why it matters |
 |---|---|---|
-| OQ-S1 | Which payment methods are allowed per account? Is tuition cards-only, as today? | Content of the Payment Method Configuration (D-11, R-S7) |
-| OQ-S2 | What is each account's "after all retries fail" setting (cancel, mark unpaid, or leave past_due)? [UNKNOWN; the owner said "defaults"] | Final subscription state in F-24 and F-25 |
-| OQ-S3 | What happens to an enrolment whose tuition becomes `unpaid` or `canceled` for non-payment: drop it automatically, or leave it to an admin? | F-24 currently only notifies |
-| OQ-S4 | What do CRA rules require for receipts on refunds and lost disputes: void and reissue for the net amount? | Outbox effects in F-17, F-18 and F-22 |
-| OQ-S5 | Are membership fees or book fees subject to GST/HST? | Stripe Tax is off (D-13) |
-| OQ-S6 | Which error does an org key return for an account outside the org, or for a request without `Stripe-Context`? Not documented | Exact handling in F-30 and F-32; to be established in the CI sandbox |
-| OQ-S7 | Does inline `price_data` on Checkout need Prices write on the `api` key? | Permission matrix (§3.2); the 403-driven suite will answer it |
-| Carried | 00 OQ-5 (are `Stripe-Context` and org keys acceptable under the no-Connect policy? This whole doc depends on it), OQ-6 (access policies on org keys), OQ-8 (GiveWP and WordPress keys before the legacy roll), conflict C-1 (which channel sells membership; both paths are supported, not resolved here) | Blocking or cutover inputs |
+| OQ-S1 | (Resolved 2026-12-05, 08 P2-31: card, Apple Pay, Google Pay and Link on all three accounts; no bank debit.) Which payment methods are allowed per account? Is tuition cards-only, as today? | Content of the Payment Method Configuration (D-11, R-S7) |
+| OQ-S2 | (Resolved 2026-12-05: schools "mark unpaid", 08 P2-32; donations and programs "cancel", 08 P2-33.) What is each account's "after all retries fail" setting (cancel, mark unpaid, or leave past_due)? [UNKNOWN; the owner said "defaults"] | Final subscription state in F-24 and F-25 |
+| OQ-S3 | (Resolved 2026-12-05, 08 P2-32: an admin decides; the enrolment is not dropped automatically.) What happens to an enrolment whose tuition becomes `unpaid` or `canceled` for non-payment: drop it automatically, or leave it to an admin? | F-24 currently only notifies |
+| OQ-S4 | (Resolved 2026-12-05, 08 P2-34: void and reissue, as designed; a yearly combined receipt that lists the payment is voided and reissued too.) What do CRA rules require for receipts on refunds and lost disputes: void and reissue for the net amount? | Outbox effects in F-17, F-18 and F-22 |
+| OQ-S5 | (Resolved 2026-12-05, 08 P2-35: no tax, as today; Stripe Tax stays off.) Are membership fees or book fees subject to GST/HST? | Stripe Tax is off (D-13) |
+| OQ-S6 | (Verification item, not an owner question: CI org sandbox.) Which error does an org key return for an account outside the org, or for a request without `Stripe-Context`? Not documented | Exact handling in F-30 and F-32; to be established in the CI sandbox |
+| OQ-S7 | (Verification item, not an owner question: CI org sandbox, 403-driven suite.) Does inline `price_data` on Checkout need Prices write on the `api` key? | Permission matrix (§3.2); the 403-driven suite will answer it |
+| OQ-S8 | (Verification item, not an owner question: Stripe sandbox.) Do the Stripe pages the emails link to (hosted invoice page, billing portal, Checkout) offer Arabic (08 P2-37)? The Checkout font table in Stripe's docs names no `ar` locale [INFERRED] | An Arabic email may lead to an English payment page (04 R-O10); to be checked in the sandbox |
+| Carried | 00 OQ-5 resolved 2026-12-04: org keys and `Stripe-Context` are acceptable (08 P2-1 [OWNER-CONFIRMED]). Still carried: 00 OQ-6 (access policies on org keys), OQ-8 decided 2026-12-05 (08 P2-4: GiveWP stays outside the app; the website team checks its Stripe connection before the first rehearsal; a pasted key gets a new restricted key at cutover), conflict C-1 resolved 2026-12-04 (08 P2-2: app only, WordPress form retired) | Blocking or cutover inputs |
 
 ## Requests to other docs
 
@@ -822,6 +824,6 @@ Status after the 2026-11-15 review ([10-review-log.md](10-review-log.md)).
 | API | `POST /v1/payments` (kinds U-1, U-2, U-4, U-7) and `GET /v1/payments/{id}`; `POST /v1/payment-methods/setup` (U-3, U-5); `POST /v1/billing-portal`; `/v1/admin/stripe-accounts` with `verify`, `probe`, `deactivate` (preview + confirm) and `reconcile`. Every POST requires `Idempotency-Key`. Responses with a `client_secret` also carry `publishable_key`. No request carries an account | Resolved with 02's names (canonical in 00): `POST /v1/checkout-sessions` (U-1, U-2, U-4), `POST /v1/book-fees/{id}/checkout-sessions` (U-7), `GET /v1/checkout-sessions/{id}` (poll), `POST /v1/setup-intents` (U-3), `POST /v1/student-applications/{id}/setup-intents` (U-5), `POST /v1/billing-portal-sessions`; `probe`, `confirm-probe`, `reconcile` added; `deactivate` is one synchronous call with `acknowledge_open_subscriptions`. This doc now uses those names |
 | Notifications | Templates: payment failed, action required (with the hosted invoice or pay-now link), card expiring, refund confirmation, membership suspended or ended, tuition overdue; staff alerts for disputes, early fraud warnings, refund failures and `needs_review` | Done in 04 §1.3 rows 13–24, with the `payment_alerts` staff list |
 | Ops/Monitoring | The alarms in §13 (Alert = Y), DLQ depth for both FIFO queues, `stale_transition` and `rejected_*` metrics, Stripe calls per key × account × operation | Done in 04 §2.3 – §2.4 (`stripe-api-errors`, `outbox-dead`, `stripe-cross-account` added); per account × operation as a Logs Insights query (00 ADR-06 f) |
-| Testing | T-STR-01 to T-STR-39 against the CI org sandbox with two school accounts; a recording transport for headers; test clocks for dunning | Done in 07 §4.3 |
+| Testing | T-STR-01 to T-STR-39 against the CI org sandbox with the three app accounts; a recording transport for headers; test clocks for dunning | Done in 07 §4.3 |
 | Migration | §3.5 steps inside the ADR-12 runbook; the post-ETL secret-pattern scan; rebuild the mirrors from Stripe (R-3, R-4) instead of copying the legacy tables | Open: no Migration doc yet; carried in the 10-review-log hand-off register |
 | Data model (05) | The DBML fragment that was here. Drop `ddb.payment_accounts`, `ddb.customer_stripe_accounts`, `ddb.subscriptions`, RDS `subscription` and `pending_subscription` (replaced by `stripe_subscription`), and the Stripe columns on `book_fee` (moved to `payment_attempt`) | Done in 05. **[05-data-model.dbml](05-data-model.dbml) is the only schema.** The fragment was removed on 2026-11-15; 05 adopted it with these changes: typed subject FKs + `num_nonnulls` instead of `subject_type`/`subject_id`, so `uq_live_attempt` became `uq_attempt_live_book_fee`, `uq_attempt_live_schedule_item` and `uq_attempt_live_product` (05 D-10); `stripe_subscription.kind` and discount columns; `outbox.kind` limited to `stripe_call` and `domain`; `stripe_account.pk_verified_at` |

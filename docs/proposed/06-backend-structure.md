@@ -49,37 +49,38 @@ sabeel/                                   # branch sabeel-v2, one repo (ADR-10)
 │   │   └── auth_triggers.py              # Cognito PreSignUp + UserMigration; imports only boto3 and stdlib
 │   ├── api/                              # HTTP transport
 │   │   ├── router.py                     # guard(permission) helper returns both `dependencies=[Depends(require(p))]` and `openapi_extra={"x-permission": p}`, so one value feeds both
-│   │   ├── deps.py                       # claims → Principal, require(permission, scope), idempotency header, Container access
+│   │   ├── deps.py                       # claims → Principal, require(permission) → grant with its program types (08 P2-42; services filter by them), idempotency header, Container access
 │   │   ├── errors.py                     # exception → problem+json table
 │   │   ├── middleware.py                 # request context + access log; body-size limit
 │   │   ├── pagination.py                 # cursor codec (02 C-11)
 │   │   ├── schemas/                      # Pydantic request and response models (the API contract)
-│   │   └── routers/                      # one module per resource group in 02 §3 (stripe_events.py, checkout.py, schools/…, admin/…)
+│   │   └── routers/                      # one module per resource group in 02 §3 (stripe_events.py, checkout.py, public_checkout.py, school/…, admin/… incl. alerts.py)
 │   ├── workers/                          # queue and schedule transport
 │   │   ├── sqs_router.py                 # queue name → handler; Powertools batch processor, partial failures
-│   │   ├── stripe_events.py · outbox.py · notifications.py · ses_events.py   # one handler per queue (00 canonical names)
+│   │   ├── stripe_events.py · outbox.py · notifications.py · ses_events.py · ops_alerts.py   # one handler per queue (00 canonical names)
 │   │   └── jobs/                         # registry + one module per schedule (01 §4): outbox_sweeper, synthetic_check, destination_health, reconciliation, housekeeping, scheduled_donations, tuition_scanner
 │   ├── services/                         # use cases; own the transaction
 │   │   ├── _idempotent.py                # Idempotency-Key wrapper used by every command
 │   │   ├── payments/                     # checkout, outbox_dispatch, events/ (one handler per type), reconciliation, accounts, ops/ (one module per outbox op)
-│   │   └── enrolment/ · identity/ · rbac/ · catalog/ · membership/ · donations/ · content/ · notifications/ · audit/
+│   │   └── enrolment/ · identity/ · rbac/ · catalog/ · membership/ · donations/ · content/ · notifications/ · audit/ · ops_alerts/ (ingest SNS JSON, list for the dropdown)
 │   ├── domain/                           # pure rules; stdlib only
 │   │   ├── payments/                     # machines.py (transition tables, apply()), ops.py (Op enum, key builders), permissions.py (03 §3.2 as data)
 │   │   ├── enrolment/ · discounts/ · rbac/ · notifications/
-│   │   ├── ports.py                      # Protocols: StripeGateway, QueuePublisher, Mailer, BlobStore, SecretProvider, Clock, IdGenerator
+│   │   ├── ports.py                      # Protocols: StripeGateway, QueuePublisher, Mailer, BlobStore, SecretProvider, BotCheck, Clock, IdGenerator
 │   │   └── errors.py · types.py          # DomainError tree; money, ids
 │   ├── repositories/                     # SQLAlchemy queries, one module per aggregate; return ORM rows
 │   ├── db/                               # engine (IAM token), session, uow.py, models/
 │   ├── adapters/                         # implementations of the ports
 │   │   ├── stripe/                       # gateway.py, ops_table.py, client.py, registry_cache.py, errors.py
 │   │   ├── aws/                          # secrets.py, sqs.py, s3.py, ses.py
+│   │   ├── turnstile.py                  # BotCheck: Cloudflare siteverify for the guest checkout (08 P2-14)
 │   │   └── local/                        # dev only: DB-polling queue (no SQS needed locally)
-│   ├── notifications/templates/          # Jinja2: <key>/<version>/{subject,text,html} (04 N-5)
-│   └── observability/                    # logging.py (redaction), metrics.py (allow-list), context.py (correlation id)
+│   ├── notifications/templates/          # Jinja2: <key>/<version>/<locale>/{subject,text,html}; customer templates en + ar (04 N-5, 08 P2-37)
+│   └── observability/                    # logging.py (redaction), metrics.py (allow-list), context.py (correlation id), alert_catalog.py (alarm name → severity, runbook; from 04 §2.4)
 ├── migrations/                           # Alembic: env.py, versions/ (fresh baseline, expand-then-contract)
 ├── infra/                                # Terraform only, layout fixed by 01 §10
 │   ├── .tflint.hcl · .checkov.yaml
-│   ├── global/{bootstrap,org}/           # per-account bootstrap: state bucket, OIDC, CI roles; org-level optional
+│   ├── global/{bootstrap,org}/           # account bootstrap (once): state bucket, OIDC, per-env CI roles; org: cost-allocation tags
 │   ├── envs/{staging,prod}/              # root modules, differ only in terraform.tfvars
 │   └── modules/{network,kms_key,database,identity,lambda_function,http_api,queue,scheduler,bucket,secrets,email,observability,audit}/   # each with tests/*.tftest.hcl
 ├── tests/                                # tree and purposes in 07 §2
@@ -91,7 +92,7 @@ sabeel/                                   # branch sabeel-v2, one repo (ADR-10)
     └── dependabot.yml                    # uv, GitHub Actions, Terraform providers
 ```
 
-The legacy top-level `tests/`, `scripts/`, `pyproject.toml`, `template.yaml` and the per-function directories use the same paths. They are removed from `sabeel-v2` before the first scaffold commit (git history keeps them; Open Question OQ-B4).
+The legacy top-level `tests/`, `scripts/`, `pyproject.toml`, `template.yaml` and the per-function directories use the same paths. They are removed from `sabeel-v2` in one commit before the first scaffold commit (`main` and git history keep them; owner, 08 P2-46).
 
 ## 2. Layering and cross-cutting structure
 
@@ -155,14 +156,14 @@ flowchart TB
 approve_application(cmd, idem, actor):
   with uow.transaction() as tx:
     if replay := tx.idempotency.begin(idem, actor, cmd): return replay    # same transaction as the business row
-    app = tx.applications.get_for_update(cmd.id, scope=actor.scope)      # lock; out of scope -> 404
+    app = tx.applications.get_for_update(cmd.id)                         # lock; missing -> 404
     new_state = domain.applications.approve(app.state)                   # pure; raises InvalidState
     tx.applications.save(app, new_state)                                 # status-guarded UPDATE
     op = tx.outbox.add(Op.SUB_CREATE, subject=app.id, account_ref=app.account_ref)
     return tx.idempotency.complete(202, Operation(op.id))                # commit on exit; SQS send after commit
 ```
 
-### 2.4 Per-tenant Stripe client
+### 2.4 Per-account Stripe client
 
 - **One entry point:** `StripeGateway.call(ref, op, request, idem)`; `ref` is a `StripeAccountRef` loaded from the registry (ADR-07), never a string.
 - **`ops_table.py`:** `Op → (key role, read or write, SDK call)`. The key role is `api` or `worker` from the `Lambda` role. The table is checked against `domain/payments/permissions.py`, which holds the 03 §3.2 matrix as data.
@@ -209,10 +210,10 @@ approve_application(cmd, idem, actor):
 
 | Entrypoint | Handler (Lambda) | Trigger | Shape | Packaged / deployed as |
 |---|---|---|---|---|
-| HTTP API | `app.entrypoints.api.handler` | API Gateway HTTP API (`ANY /v1/{proxy+}` + 9 public routes, 02 C-15) | `Mangum(create_app(), lifespan="off")`; the app is built at import so SnapStart snapshots it. Engine and clients are created lazily, with no connection opened at init | The one zip; alias `live`; SnapStart on prod (ADR-01); VPC |
+| HTTP API | `app.entrypoints.api.handler` | API Gateway HTTP API (`ANY /v1/{proxy+}` + 11 public routes, 02 §2) | `Mangum(create_app(), lifespan="off")`; the app is built at import so SnapStart snapshots it. Engine and clients are created lazily, with no connection opened at init | The one zip; alias `live`; SnapStart on prod (ADR-01); VPC |
 | Stripe event receiver | Same `api` handler, route `POST /v1/stripe/events` (`routers/stripe_events.py`) | Stripe org destination via API Gateway, no JWT authorizer, own throttle | Verify → record → enqueue → 200 (ADR-13, 03 §6). Re-fetch happens in `worker` | Same function |
-| Queue workers | `app.entrypoints.worker.handler` | SQS event source mappings, batch 5 (01 §4) | `sqs_router` maps the queue name to a handler: `stripe-events.fifo`, `outbox.fifo` (incl. the `placement` and `account_verify` domain ops), `notifications`, `ses-events`. Powertools batch processor with partial failures (the event source mapping must enable `ReportBatchItemFailures`); FIFO queues use the FIFO variant with `skip_group_on_error`, which keeps per-object order without blocking other groups. Skipped records still count toward `maxReceiveCount`, so DLQ depth can include healthy messages | Same zip; `worker` function; VPC; reserved concurrency 10 |
-| Scheduled jobs | `app.entrypoints.jobs.handler` | EventBridge Scheduler, `America/Toronto`, payload `{job, scheduled_time}` | Looks the job up in the registry; claims `job_run (job, run_date)`; emits `JobCompleted`. Jobs: the 7 schedules of 01 §4 (`outbox-sweeper` also sweeps `received` events and `queued` notifications; `housekeeping` runs the 05 §7 purges, poll open/close and the card-expiry check) | Same zip; `jobs` function; VPC; reserved concurrency 3 |
+| Queue workers | `app.entrypoints.worker.handler` | SQS event source mappings, batch 5 (01 §4) | `sqs_router` maps the queue name to a handler: `stripe-events.fifo`, `outbox.fifo` (incl. the `placement` and `account_verify` domain ops), `notifications`, `ses-events`, `ops-alerts`. Powertools batch processor with partial failures (the event source mapping must enable `ReportBatchItemFailures`); FIFO queues use the FIFO variant with `skip_group_on_error`, which keeps per-object order without blocking other groups. Skipped records still count toward `maxReceiveCount`, so DLQ depth can include healthy messages | Same zip; `worker` function; VPC; reserved concurrency 12 |
+| Scheduled jobs | `app.entrypoints.jobs.handler` | EventBridge Scheduler, `America/Halifax`, payload `{job, scheduled_time}` | Looks the job up in the registry; claims `job_run (job, run_date)`; emits `JobCompleted`. Jobs: the 7 schedules of 01 §4 (`outbox-sweeper` also sweeps `received` events and `queued` notifications; `housekeeping` runs the 05 §7 purges, poll open/close and the card-expiry check) | Same zip; `jobs` function; VPC; reserved concurrency 3 |
 | Migrations | `app.entrypoints.migrate.handler` | Invoked only by CI after each apply (01 A-7) | Runs `alembic upgrade head` as `app_migrator` and returns the revision | Same zip; `migrate` function; reserved concurrency 1 |
 | Cognito triggers | `app.entrypoints.auth_triggers.handler` | Cognito PreSignUp, UserMigration | `ListUsers` phone check (01 A-5); legacy-pool migration only during cutover | Same zip; outside the VPC; imports only `boto3` and stdlib, so it starts fast and cannot reach the DB |
 
@@ -279,13 +280,13 @@ approve_application(cmd, idem, actor):
 
 | # | Question | Decides |
 |---|---|---|
-| OQ-B1 | (Resolved 2026-11-15) Queue list: FIFO `stripe-events.fifo` and `outbox.fifo`, standard `notifications` and `ses-events`; no `tasks` queue (00 "Canonical names", 01 A-1) | `sqs_router`, FIFO batch handling |
+| OQ-B1 | (Resolved 2026-11-15) Queue list: FIFO `stripe-events.fifo` and `outbox.fifo`, standard `notifications` and `ses-events`; no `tasks` queue (00 "Canonical names", 01 A-1). `ops-alerts` added 2026-12-05 (08 P2-12) | `sqs_router`, FIFO batch handling |
 | OQ-B2 | (Resolved 2026-11-15) Reconciliation runs at 03:30 (03 §9, 01 §4) | Scheduler config only |
-| OQ-B3 | Which PDF library renders receipts (04 N-5)? WeasyPrint needs native libraries the Lambda runtime does not have; a pure-wheel library avoids a layer | Zip contents, B-R4 |
-| OQ-B4 | When are the legacy top-level files removed from `sabeel-v2`? ADR-12 keeps the legacy system read-only for 30 days, but the old code is only needed in git history | §1 |
-| OQ-B5 | Is an arm64 GitHub runner available on this repository's plan? | B-R5 |
-| OQ-B6 | Does `stripe listen` support org-level thin events (`--forward-thin-to`) with an org sandbox key, and does the forwarded event carry `context`? Without `context` the receiver rejects it (`bad_context`) | Local development flow |
-| OQ-B7 | Guests donating without sign-in (02 OQ-1) needs a public checkout router | `routers/` |
+| OQ-B3 | (Implementation choice in phase 1, not an owner question.) Which PDF library renders receipts (04 N-5)? WeasyPrint needs native libraries the Lambda runtime does not have; a pure-wheel library avoids a layer. The PDF is English only (08 P2-38), so the library needs no Arabic support | Zip contents, B-R4 |
+| OQ-B4 | (Resolved 2026-12-05, 08 P2-46: before the new code starts.) When are the legacy top-level files removed from `sabeel-v2`? ADR-12 switches the legacy system off after cutover (08 P2-8), so the old code is only needed in git history | §1 |
+| OQ-B5 | (Verification item, not an owner question: first CI run; fallback B-R5.) Is an arm64 GitHub runner available on this repository's plan? | B-R5 |
+| OQ-B6 | (Verification item, not an owner question: local development with the org sandbox.) Does `stripe listen` support org-level thin events (`--forward-thin-to`) with an org sandbox key, and does the forwarded event carry `context`? Without `context` the receiver rejects it (`bad_context`) | Local development flow |
+| OQ-B7 | (Resolved 2026-12-05, 08 P2-14: one-time guest donations; `routers/public_checkout.py` and the `BotCheck` port.) Guests donating without sign-in (02 OQ-1) needs a public checkout router | `routers/` |
 
 ## Requests to other docs
 
