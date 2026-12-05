@@ -1,0 +1,24 @@
+# Claude Code: personal/local settings (may contain credentials)
+.claude/settings.local.json
+
+# Environment files (keep the example template)
+.env*
+!.env.example
+
+# Terraform state, plans and local caches
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfplan.json
+tfplan
+tfplan.*
+plan.out
+*.plan
+.terraform/
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraform.tfstate.lock.info
