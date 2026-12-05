@@ -1,0 +1,86 @@
+# Pull-request pipeline (06 §5, 01 §10). Stages 1 – 4; there are no deploy steps here.
+# Every job calls a `make` target, so CI runs the same commands as `make lint test tf build` locally.
+# Added later: Sys-L when a PR touches the payment code (M7), `plan` for staging and prod (M1.7), the
+# deploy workflows main.yml, nightly.yml, pre-release.yml and preview.yml (M16).
+name: pr
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: pr-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    name: "1 · static (ruff, mypy, import-linter, lock, openapi, gitleaks)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # gitleaks scans the history
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: make sync
+      - run: make lint
+
+  test:
+    name: "2 · tests (unit, property, integration, contract, system smoke, coverage)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: make sync
+      # Docker is preinstalled: Testcontainers starts PostgreSQL 18 (07 T-2).
+      - run: make test
+
+  infra:
+    name: "3 · infra (terraform fmt, validate, tflint, checkov)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+      - uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+        with:
+          tflint_version: v0.64.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: make tf
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # lets `tflint --init` download the ruleset without rate limits
+
+  build:
+    name: "4 · build (arm64 zip, sha256, pip-audit)"
+    # An arm64 runner builds the arm64 Lambda image natively (06 B-R5, OQ-B5). Public repositories get
+    # it for free. If it is not available, the fallback needs ADR-03 sign-off.
+    runs-on: ubuntu-24.04-arm
+    needs: [static, test, infra]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: make build
+      - run: make audit
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lambda-zip
+          path: |
+            dist/sabeel-lambda.zip
+            dist/sabeel-lambda.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
