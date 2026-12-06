@@ -83,7 +83,11 @@ tf-plan: ## plan ENV=dev|staging|prod against its real state (CI plan role, pr.y
 build: ## stage 4: the Lambda zip in the arm64 container, with its sha256 (dist/)
 	scripts/build_zip.sh
 
-up: ## start the local stack: postgres, api, worker (add COMPOSE_PROFILES=stripe-cli,aws for the optional services)
+# The admin DSN is the compose superuser's (local only); db_setup is idempotent.
+LOCAL_ADMIN_DSN := host=postgres user=sabeel password=sabeel dbname=sabeel
+up: ## start the local stack: postgres, roles + migrations, api, worker (COMPOSE_PROFILES=stripe-cli,aws adds the optional services)
+	docker compose up -d --build --wait postgres
+	docker compose run --rm --no-deps -e DB_ADMIN_DSN="$(LOCAL_ADMIN_DSN)" api python -m scripts.db_setup
 	docker compose up -d --build --wait
 
 down: ## stop the local stack and delete its volumes

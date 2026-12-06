@@ -5,7 +5,7 @@
 The login roles get ``--password`` (``SABEEL_DB_PASSWORD``): password auth exists only in local
 and CI (06 §2.5). ``DB_ADMIN_DSN`` has no ``SABEEL_`` prefix because it is not an app setting.
 Deployed databases use IAM and are not set up by this script (gap G-20). Used by the test
-fixtures, the Compose ``db-setup`` service and the T-MIG-05 harness (scripts/expand_contract.py).
+fixtures, ``make up`` and the T-MIG-05 harness (scripts/expand_contract.py).
 """
 
 import argparse
