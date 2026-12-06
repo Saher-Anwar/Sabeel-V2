@@ -18,6 +18,7 @@ All documents are **[PROPOSED]**. [00-decisions.md](00-decisions.md) is binding 
 | 10 | [10-review-log.md](10-review-log.md) | Lead-architect consistency review of 2026-11-15: every change made across 00 – 08 and why, the hand-off register for docs not yet written, validation results |
 | CR-3 | [cr-3-environments.md](cr-3-environments.md) | Change request of 2026-12-05: on-demand dev stacks in a dev account, staging and prod by CI only, owner answers P3-1 – P3-7, Phase 3 gap fixes |
 | CR-4 | [cr-4-staging-prod-in-dev-account.md](cr-4-staging-prod-in-dev-account.md) | Change request of 2026-12-05 (temporary): staging and prod use the dev account until the legacy account is bootstrapped (P4-1) |
+| CR-5 | [cr-5-one-vpc-per-account.md](cr-5-one-vpc-per-account.md) | Change request of 2026-12-05: one VPC per account, built by the bootstrap; CI roles build no network (P5-1, closes G-17 and G-18) |
 | – | [img/01-container.drawio](img/01-container.drawio) | Simplified draw.io version of the 01 §2 container diagram with AWS icons (the Mermaid in 01 is authoritative) |
 | – | [draft/00-sketch.md](draft/00-sketch.md), [draft/00-sketch.drawio](draft/00-sketch.drawio) | Early scratch sketch from before CR-1; superseded by 01 and not binding |
 

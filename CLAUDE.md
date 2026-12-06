@@ -8,7 +8,7 @@ This repo implements the system designed in `docs/proposed/`. The old system liv
 
 - Binding docs: `docs/proposed/00-decisions.md`, `01-architecture.md`, `02-api.md`, `03-stripe.md`,
   `04-notifications-observability.md`, `05-data-model.md` + `05-data-model.dbml`, `06-backend-structure.md`,
-  `07-testing.md`, `09-plan.md`, and the change requests (`cr-3-environments.md`, `cr-4-staging-prod-in-dev-account.md`). Names follow 00 "Canonical names".
+  `07-testing.md`, `09-plan.md`, and the change requests (`cr-3-environments.md`, `cr-4-staging-prod-in-dev-account.md`, `cr-5-one-vpc-per-account.md`). Names follow 00 "Canonical names".
 - `docs/current/` describes the OLD system. Use it as reference only, never as a spec.
 - **If the code needs to differ from the design, STOP and say so.** Change the design first (a change request
   recorded in `docs/proposed/`, like CR-1/CR-2 or `cr-3-environments.md`), then the code. Open design gaps are listed in `docs/build/backlog.md` §Gaps.

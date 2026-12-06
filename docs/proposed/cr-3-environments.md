@@ -47,14 +47,14 @@ A change goes **local → pull request (CI) → dev stack if needed → merge �
 | Parallel use | One stack per developer; stacks of different developers may run at the same time, because each uses its owner's own Stripe sandbox |
 | Stripe | The developer's personal org sandbox (the one used locally, ADR-03), registered in the stack's registry. The stack's org event destination points at the stack's API URL. If the destination cannot be set by API (07 OQ-T3), the runbook makes re-pointing it a manual step |
 | Database | RDS PostgreSQL 18 t4g.micro, single-AZ, `deletion_protection = false`, `skip_final_snapshot = true`, 1-day backups. `prevent_destroy` cannot take a variable, so the `database`, `bucket` and `kms_key` modules pick a protected or unprotected resource with a `protect` flag, false only in dev (01 §10). Synthetic data only, never a copy of prod data |
-| Network | Own VPC with the staging layout (10.42/20) and a t4g.nano NAT instance |
+| Network | The dev block 10.40.48.0/20 of the dev account's VPC, shared by all dev stacks, and its t4g.nano NAT instance (CR-5; was a VPC per stack) |
 | Lambda | Same zip. No SnapStart and **no reserved concurrency** (works with the dev account's quota of 10, §2.4) |
 | API | HTTP API on its default `execute-api` URL: no custom domain, no ACM certificate, no DNS record |
 | Cognito | Own pool. No migrate-user trigger (the dev account has no legacy pool) |
 | Email | SES in the dev account stays in the SES sandbox: it sends only to verified developer addresses |
 | Observability | Alarms are created so their wiring is tested, with no SNS subscriptions. Log retention 3 days. One AWS Budget for the dev account |
 | KMS | One key per stack, 7-day deletion window |
-| Access | Developers need no AWS credentials of their own: `preview.yml` uses a `ci-dev` OIDC role in the dev account. Its permissions boundary limits it to `sabeel-dev-*` and `sabeel-tftest-*` resources |
+| Access | Developers need no AWS credentials of their own: `preview.yml` uses a `ci-dev` OIDC role in the dev account. Its permissions boundary limits it to `sabeel-dev-*` resources (CR-5: the nightly tests use `sabeel-dev-tftest-`) |
 | Cost | About $0.044 per running hour per stack (08 §1 Dev column ÷ 730 h). At 3 developers × 20 h a week, about **$13/month** |
 
 ### 2.2 Staging and prod (G-9)
@@ -79,7 +79,7 @@ Workstations run `plan` and `apply` only for dev. Prod data never leaves the leg
 ### 2.5 Terraform apply tests
 
 The nightly apply tests (07 T-TF-05) run in the **dev account** with the `ci-dev` role, under the throwaway
-`sabeel-tftest-` prefix. The prod account then holds no throwaway resources. T-TF-07, the boundary simulation of the
+`sabeel-dev-tftest-` prefix (CR-5). The prod account then holds no throwaway resources. T-TF-07, the boundary simulation of the
 staging role, stays as it is: `iam simulate-principal-policy` writes nothing.
 
 ### 2.6 Dev account clean-up (G-13, G-16)
