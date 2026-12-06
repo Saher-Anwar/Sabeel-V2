@@ -12,7 +12,7 @@ from enum import StrEnum
 from functools import lru_cache
 from typing import Literal, Self
 
-from pydantic import model_validator
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ENV_PREFIX = "SABEEL_"
@@ -98,12 +98,27 @@ class Settings(BaseSettings):
     queues: Mapping[str, str] = {}
     """Queue name -> URL, JSON from Terraform (``SABEEL_QUEUES``, 01 §4)."""
 
+    db_host: str | None = None
+    """RDS endpoint (Terraform output). Required to build an engine; not every test needs one."""
+
+    db_port: int = 5432
+
+    db_name: str = "sabeel"
+
+    db_user: str | None = None
+    """Postgres role of the entrypoint: app_api, app_worker, app_jobs or app_migrator (01 A-6)."""
+
+    db_password: SecretStr | None = None
+    """Only with ``db_auth=password``, so only in ``local`` and ``ci`` (Compose and test DBs)."""
+
     @model_validator(mode="after")
     def _password_auth_only_where_allowed(self) -> Self:
         if self.db_auth is DbAuth.PASSWORD and self.environment not in _PASSWORD_AUTH_ENVIRONMENTS:
             raise ValueError(
                 f"db_auth=password is refused when environment={self.environment.value}"
             )
+        if self.db_password is not None and self.db_auth is not DbAuth.PASSWORD:
+            raise ValueError("db_password is allowed only with db_auth=password (local, ci)")
         return self
 
     @property

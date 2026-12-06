@@ -94,8 +94,9 @@ class PostgresServer:
 
 @dataclass(frozen=True)
 class Database:
-    """One test's private database, cloned from the template."""
+    """One test's private database, cloned from the template. ``dsn`` connects as the superuser."""
 
+    server: PostgresServer
     name: str
     dsn: str
 
@@ -140,7 +141,7 @@ def database(postgres_server: PostgresServer, template_database: str) -> Iterato
     with psycopg.connect(postgres_server.dsn("postgres"), autocommit=True) as admin:
         admin.execute(f'CREATE DATABASE "{name}" TEMPLATE "{template_database}"')
     try:
-        yield Database(name=name, dsn=postgres_server.dsn(name))
+        yield Database(server=postgres_server, name=name, dsn=postgres_server.dsn(name))
     finally:
         with psycopg.connect(postgres_server.dsn("postgres"), autocommit=True) as admin:
             admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
