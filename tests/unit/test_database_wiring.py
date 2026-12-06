@@ -1,14 +1,23 @@
 """Database settings, the IAM token adapter and the engine wiring (06 §2.5, 01 A-6)."""
 
+import uuid
 from collections.abc import Callable
+from typing import cast
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from app.adapters.aws.rds_auth import RdsIamToken
 from app.bootstrap import DatabaseNotConfiguredError, database_engine, database_target
-from app.db.engine import RDS_CA_BUNDLE, connect_args
+from app.db.engine import RDS_CA_BUNDLE, DbTarget, connect_args
+from app.db.models.base import Base
+from app.db.uow import NestedTransactionError, UnitOfWork, sqlstate
+from app.domain.enums import AttemptStatus
+from app.domain.transaction import mark_transaction_open
+from app.repositories.transitions import transition
 from app.settings import DbAuth, Environment, NotificationsMode, Settings
 from pydantic import SecretStr, ValidationError
+from sqlalchemy import literal, select
+from sqlalchemy.orm import Session, sessionmaker
 
 SetEnv = Callable[..., None]
 
@@ -122,3 +131,27 @@ def test_iam_token_is_a_presigned_connect_request_for_the_role(environ: SetEnv) 
     assert query["DBUser"] == ["app_worker"]
     assert query["X-Amz-Credential"][0].endswith("/us-east-1/rds-db/aws4_request")
     assert "X-Amz-Signature" in query
+
+
+def test_verify_full_needs_the_ca_bundle() -> None:
+    with pytest.raises(ValueError, match="sslrootcert"):
+        DbTarget("db.example.internal", 5432, "sabeel", "app_api", sslmode="verify-full")
+
+
+def test_sqlstate_of_a_non_database_error_is_none() -> None:
+    assert sqlstate(RuntimeError("not from the driver")) is None
+
+
+def test_a_read_inside_a_transaction_fails_at_once() -> None:
+    uow = UnitOfWork(sessionmaker())
+    with mark_transaction_open(), pytest.raises(NestedTransactionError), uow.read():
+        pass
+
+
+def test_transition_needs_a_model_mapped_to_one_table() -> None:
+    joined = type("Joined", (), {"__table__": select(literal(1)).subquery()})
+    with pytest.raises(TypeError, match="one table"):
+        transition(
+            cast(Session, None), cast(type[Base], joined), uuid.uuid4(),
+            expected=AttemptStatus.SUCCEEDED, new=AttemptStatus.FAILED,
+        )  # fmt: skip
