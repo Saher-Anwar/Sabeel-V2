@@ -53,6 +53,7 @@ def privileges(database: Database, role: str) -> dict[str, set[str]]:
 
 
 @pytest.mark.tid("T-MIG-04")
+@pytest.mark.release_schema
 @pytest.mark.parametrize("role", RUNTIME_ROLES)
 def test_t_mig_04_runtime_roles_have_dml_on_app_tables_only(database: Database, role: str) -> None:
     held = privileges(database, role)

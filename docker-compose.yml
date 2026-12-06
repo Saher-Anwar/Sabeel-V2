@@ -1,4 +1,5 @@
-# Local development stack (06 §4). `docker compose up` starts postgres, api and worker.
+# Local development stack (06 §4). `docker compose up` starts postgres, api and worker; db-setup
+# first creates the roles of 05 §7 and runs the migrations (scripts/db_setup.py).
 #   profile stripe-cli   the Stripe CLI listener (needs STRIPE_API_KEY, a SANDBOX key, in .env)
 #   profile aws          a moto server for S3, SES and Secrets Manager (ADR-03)
 # e.g. COMPOSE_PROFILES=stripe-cli,aws docker compose up
@@ -23,6 +24,22 @@ services:
       timeout: 3s
       retries: 20
 
+  db-setup:
+    build:
+      context: .
+      dockerfile: docker/dev.Dockerfile
+    command: ["python", "-m", "scripts.db_setup"]
+    environment:
+      SABEEL_ENVIRONMENT: local
+      DB_ADMIN_DSN: host=postgres user=sabeel password=sabeel dbname=sabeel
+      SABEEL_DB_NAME: sabeel
+      SABEEL_DB_PASSWORD: sabeel # the login roles' local password
+    volumes:
+      - .:/workspace
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   api:
     build:
       context: .
@@ -33,17 +50,21 @@ services:
         "--host", "0.0.0.0", "--port", "8000",
         "--reload", "--reload-dir", "app",
       ]
-    environment:
+    environment: &app-environment
       SABEEL_ENVIRONMENT: local
       SABEEL_NOTIFICATIONS_MODE: log
       SABEEL_DB_AUTH: password
+      SABEEL_DB_HOST: postgres
+      SABEEL_DB_NAME: sabeel
+      SABEEL_DB_USER: app_api
+      SABEEL_DB_PASSWORD: sabeel
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     volumes:
       - .:/workspace
     depends_on:
-      postgres:
-        condition: service_healthy
+      db-setup:
+        condition: service_completed_successfully
     healthcheck:
       # /v1/health arrives in M3; until then the OpenAPI document proves the app is up.
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/openapi.json')"]
@@ -57,14 +78,13 @@ services:
       dockerfile: docker/dev.Dockerfile
     command: ["python", "-m", "scripts.dev_worker"]
     environment:
-      SABEEL_ENVIRONMENT: local
-      SABEEL_NOTIFICATIONS_MODE: log
-      SABEEL_DB_AUTH: password
+      <<: *app-environment
+      SABEEL_DB_USER: app_worker
     volumes:
       - .:/workspace
     depends_on:
-      postgres:
-        condition: service_healthy
+      db-setup:
+        condition: service_completed_successfully
 
   stripe-cli:
     profiles: ["stripe-cli"]

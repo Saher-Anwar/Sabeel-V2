@@ -155,6 +155,7 @@ markers = [
     "system: the whole stack, local compose or deployed staging (07 §3). Applied by directory.",
     "load: k6 load tests (07 §3). Applied by directory.",
     "tid(id): the Test ID of 07 §4 this test implements, e.g. tid('T-ARC-01'). The id must exist in 07 §4.",
+    "release_schema: asserts this release's exact schema; skipped when the tests run on a newer release's schema (T-MIG-05).",
 ]
 
 # ---------------------------------------------------------------------------------------------

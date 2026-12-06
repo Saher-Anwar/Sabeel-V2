@@ -18,6 +18,8 @@ from psycopg import sql
 from tests.conftest import PostgresServer
 from tests.oracles.constraints import SCHEMA, Index, Table, load
 
+pytestmark = pytest.mark.release_schema
+
 DBML = load()
 ENUMS = frozenset(DBML.enums)
 VERSION_TABLE = "alembic_version"

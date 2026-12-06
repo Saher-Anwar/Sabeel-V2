@@ -50,3 +50,12 @@ def database_engine(settings: Settings) -> Engine:
         secret = settings.db_password
         password = secret.get_secret_value
     return build_engine(target, password)
+
+
+def after_restore(engine: Engine) -> None:
+    """SnapStart after-restore hook (06 B-R2): close the connections the snapshot may still hold.
+
+    The next checkout opens a new connection with a new IAM token. M3 registers the hook with
+    ``snapshot_restore_py`` and clears the Container's caches there too.
+    """
+    engine.dispose()

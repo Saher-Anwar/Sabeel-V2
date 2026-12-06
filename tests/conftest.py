@@ -8,6 +8,8 @@
   real PostgreSQL 18 of 07 T-2: one container per session, one database per test cloned from a
   template, so a test can commit for real and tests never share rows. The template is migrated
   once per session, as production is (``create_migrated_database``, T-MIG-01).
+* T-MIG-05 mode: with ``TEST_POSTGRES_DSN`` and ``TEST_TEMPLATE_DATABASE`` set, the tests clone a
+  template someone else prepared (a newer release's schema) and skip ``release_schema`` tests.
 
 Autouse fixtures that belong to later milestones (07 §2): the Stripe invariant checker and the
 ``other-accounts-untouched`` check (M7), the log canary capture (M14).
@@ -44,8 +46,16 @@ hypothesis_settings.register_profile("nightly", max_examples=1000, deadline=None
 hypothesis_settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "pr"))
 
 
+# T-MIG-05 (scripts/expand_contract.py): run against a template migrated by another release.
+EXTERNAL_DSN = os.environ.get("TEST_POSTGRES_DSN")
+EXTERNAL_TEMPLATE = os.environ.get("TEST_TEMPLATE_DATABASE")
+
+
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    skip_release_schema = pytest.mark.skip(reason="asserts this release's exact schema (T-MIG-05)")
     for item in items:
+        if EXTERNAL_TEMPLATE and item.get_closest_marker("release_schema"):
+            item.add_marker(skip_release_schema)
         relative = Path(item.path).resolve().relative_to(TESTS_DIR)
         level = relative.parts[0]
         if level not in LEVELS:
@@ -118,6 +128,17 @@ class Database:
 
 @pytest.fixture(scope="session")
 def postgres_server() -> Iterator[PostgresServer]:
+    if EXTERNAL_DSN:
+        from psycopg import conninfo
+
+        params = conninfo.conninfo_to_dict(EXTERNAL_DSN)
+        yield PostgresServer(
+            host=str(params["host"]),
+            port=int(params.get("port") or 5432),
+            user=str(params["user"]),
+            password=str(params["password"]),
+        )
+        return
     from testcontainers.community.postgres import PostgresContainer
 
     container: PostgresContainer
@@ -133,29 +154,16 @@ def postgres_server() -> Iterator[PostgresServer]:
 def create_migrated_database(server: PostgresServer, name: str) -> None:
     """An empty database brought to head the way production is: roles and schema set up by an
     administrator, then ``alembic upgrade head`` as ``app_migrator`` (T-MIG-01, 05 §7)."""
-    import psycopg
-    from app.db.engine import DbTarget, build_engine
-    from app.db.migrate import upgrade_to_head
-    from app.db.roles import MIGRATOR, cluster_sql, database_sql
+    from scripts import db_setup
 
-    with psycopg.connect(server.dsn("postgres"), autocommit=True) as admin:
-        admin.execute(f'CREATE DATABASE "{name}"')
-        for statement in cluster_sql(ROLE_PASSWORD):
-            admin.execute(statement)
-    with psycopg.connect(server.dsn(name), autocommit=True) as admin:
-        for statement in database_sql(name):
-            admin.execute(statement)
-    target = DbTarget(server.host, server.port, name, MIGRATOR, sslmode="disable")
-    engine = build_engine(target, lambda: ROLE_PASSWORD)
-    try:
-        with engine.begin() as connection:
-            upgrade_to_head(connection)
-    finally:
-        engine.dispose()
+    db_setup.prepare(server.dsn("postgres"), name, ROLE_PASSWORD)
+    db_setup.migrate(server.dsn("postgres"), name, ROLE_PASSWORD)
 
 
 @pytest.fixture(scope="session")
 def template_database(postgres_server: PostgresServer) -> str:
+    if EXTERNAL_TEMPLATE:
+        return EXTERNAL_TEMPLATE
     create_migrated_database(postgres_server, TEMPLATE_DATABASE)
     return TEMPLATE_DATABASE
 

@@ -16,7 +16,7 @@ TFLINT_CONFIG := $(CURDIR)/infra/.tflint.hcl
 TF_DIRS = $(shell find infra -name '*.tf' -not -path '*/.terraform/*' -printf '%h\n' 2>/dev/null | sort -u)
 TF_TEST_DIRS = $(shell find infra -name '*.tftest.hcl' -not -path '*/.terraform/*' -printf '%h\n' 2>/dev/null | sed 's|/tests$$||' | sort -u)
 
-.PHONY: help sync format lint secrets test coverage tf tf-boundaries tf-plan build up down openapi audit ci clean
+.PHONY: help sync format lint secrets test coverage expand-contract tf tf-boundaries tf-plan build up down openapi audit ci clean
 
 help: ## list the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -53,6 +53,11 @@ coverage: ## coverage gates per package (07 §5)
 	$(RUN) coverage report --include='app/db/**,app/repositories/**' --fail-under=90
 	$(RUN) coverage report --include='app/entrypoints/auth_triggers.py' --fail-under=100
 	$(RUN) coverage report --fail-under=92
+
+# Until scripts/seed_local.py seeds anything, the previous release's seed step is skipped.
+SEED ?= --no-seed
+expand-contract: ## T-MIG-05: PREVIOUS=<git ref>'s integration tests on this release's schema (needs Docker)
+	$(RUN) python -m scripts.expand_contract --previous "$(PREVIOUS)" $(SEED)
 
 tf: ## stage 3, infra: fmt, validate, terraform test (mocked, no AWS), tflint, checkov (T-TF-01, T-TF-02, T-TF-04)
 	terraform fmt -check -recursive infra
