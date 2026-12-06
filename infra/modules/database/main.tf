@@ -13,10 +13,12 @@ resource "aws_db_parameter_group" "main" {
   description = "PostgreSQL ${local.engine_major} parameters of ${var.name_prefix} (01 §7, §8.3)"
   tags        = var.tags
 
-  # 01 §8.3: TLS only; clients connect with verify-full.
+  # 01 §8.3: TLS only; clients connect with verify-full. 1 is already the PostgreSQL 18 default, which
+  # RDS reports as pending-reboot: declared the same way, so the plan shows no perpetual change.
   parameter {
-    name  = "rds.force_ssl"
-    value = "1"
+    name         = "rds.force_ssl"
+    value        = "1"
+    apply_method = "pending-reboot"
   }
 
   # Logs hold no values, which may be PII (04 §2.2): no bind values, no DML text, and terse errors
@@ -60,7 +62,7 @@ resource "aws_db_parameter_group" "main" {
 # sg-db (01 §3): TCP 5432 from the app functions' groups only, and no egress rule.
 resource "aws_security_group" "db" {
   name        = "${local.identifier}-sg"
-  description = "sg-db: PostgreSQL from the app functions only (01 §3)"
+  description = "sg-db: PostgreSQL from the app functions only" # EC2 accepts ASCII only
   vpc_id      = var.vpc_id
   tags        = merge(var.tags, { Name = "${local.identifier}-sg" })
 }

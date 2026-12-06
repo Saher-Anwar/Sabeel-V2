@@ -175,6 +175,11 @@ run "sg_db_admits_only_the_app_security_groups" {
   }
 
   assert {
+    condition     = can(regex("^[[:ascii:]]*$", aws_security_group.db.description))
+    error_message = "EC2 rejects a security group description beyond ASCII (found by the first dev apply)."
+  }
+
+  assert {
     condition     = aws_security_group.db.vpc_id == var.vpc_id && length(aws_security_group.db.ingress) == 0
     error_message = "sg-db has no inline rules: only the rules above."
   }
