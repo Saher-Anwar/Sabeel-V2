@@ -64,7 +64,7 @@ class IdempotencyKey(Base):
     )
     in_flight_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     response_status: Mapped[int | None] = mapped_column(SmallInteger)
-    response_body: Mapped[Any] = mapped_column(JSONB)
+    response_body: Mapped[Any] = mapped_column(JSONB, nullable=True)  # any JSON body, or none
     created_at: Mapped[datetime] = created_at()
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 

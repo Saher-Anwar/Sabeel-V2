@@ -6,7 +6,8 @@
 * Hypothesis profiles: ``pr`` (100 examples, fixed seed) and ``nightly`` (1,000, seed printed).
 * Fixtures: ``clock``; ``environ`` (an empty process environment for settings tests); and the
   real PostgreSQL 18 of 07 T-2: one container per session, one database per test cloned from a
-  template, so a test can commit for real and tests never share rows.
+  template, so a test can commit for real and tests never share rows. The template is migrated
+  once per session, as production is (``create_migrated_database``, T-MIG-01).
 
 Autouse fixtures that belong to later milestones (07 §2): the Stripe invariant checker and the
 ``other-accounts-untouched`` check (M7), the log canary capture (M14).
@@ -28,6 +29,7 @@ from tests.fakes import FrozenClock
 from tests.oracles.catalogue import TEST_ID
 
 if TYPE_CHECKING:
+    from app.db.engine import DbTarget
     from testcontainers.community.postgres import PostgresContainer
 
 TESTS_DIR = Path(__file__).resolve().parent
@@ -35,6 +37,7 @@ LEVELS = ("unit", "property", "integration", "contract", "system", "load")
 
 POSTGRES_IMAGE = "postgres:18"  # same major version as RDS (ADR-05, 07 §1)
 TEMPLATE_DATABASE = "sabeel_template"
+ROLE_PASSWORD = "sabeel-test"  # the login roles of 05 §7 use password auth only in tests and local
 
 hypothesis_settings.register_profile("pr", max_examples=100, derandomize=True, deadline=None)
 hypothesis_settings.register_profile("nightly", max_examples=1000, deadline=None, print_blob=True)
@@ -100,6 +103,18 @@ class Database:
     name: str
     dsn: str
 
+    def target(self, role: str) -> DbTarget:
+        """Where a login role of 05 §7 (``app_api`` …) connects; its password is ROLE_PASSWORD."""
+        from app.db.engine import DbTarget
+
+        return DbTarget(self.server.host, self.server.port, self.name, role, sslmode="disable")
+
+    def dsn_as(self, role: str) -> str:
+        return (
+            f"host={self.server.host} port={self.server.port} user={role} "
+            f"password={ROLE_PASSWORD} dbname={self.name}"
+        )
+
 
 @pytest.fixture(scope="session")
 def postgres_server() -> Iterator[PostgresServer]:
@@ -115,20 +130,33 @@ def postgres_server() -> Iterator[PostgresServer]:
         )
 
 
-def build_template(dsn: str) -> None:
-    """Bring the template database to the current schema.
+def create_migrated_database(server: PostgresServer, name: str) -> None:
+    """An empty database brought to head the way production is: roles and schema set up by an
+    administrator, then ``alembic upgrade head`` as ``app_migrator`` (T-MIG-01, 05 §7)."""
+    import psycopg
+    from app.db.engine import DbTarget, build_engine
+    from app.db.migrate import upgrade_to_head
+    from app.db.roles import MIGRATOR, cluster_sql, database_sql
 
-    M2.5 replaces this with ``alembic upgrade head`` as ``app_migrator`` (which is T-MIG-01).
-    """
+    with psycopg.connect(server.dsn("postgres"), autocommit=True) as admin:
+        admin.execute(f'CREATE DATABASE "{name}"')
+        for statement in cluster_sql(ROLE_PASSWORD):
+            admin.execute(statement)
+    with psycopg.connect(server.dsn(name), autocommit=True) as admin:
+        for statement in database_sql(name):
+            admin.execute(statement)
+    target = DbTarget(server.host, server.port, name, MIGRATOR, sslmode="disable")
+    engine = build_engine(target, lambda: ROLE_PASSWORD)
+    try:
+        with engine.begin() as connection:
+            upgrade_to_head(connection)
+    finally:
+        engine.dispose()
 
 
 @pytest.fixture(scope="session")
 def template_database(postgres_server: PostgresServer) -> str:
-    import psycopg
-
-    with psycopg.connect(postgres_server.dsn("postgres"), autocommit=True) as admin:
-        admin.execute(f'CREATE DATABASE "{TEMPLATE_DATABASE}"')
-    build_template(postgres_server.dsn(TEMPLATE_DATABASE))
+    create_migrated_database(postgres_server, TEMPLATE_DATABASE)
     return TEMPLATE_DATABASE
 
 
@@ -136,10 +164,14 @@ def template_database(postgres_server: PostgresServer) -> str:
 def database(postgres_server: PostgresServer, template_database: str) -> Iterator[Database]:
     """A fresh database per test: ``CREATE DATABASE ... TEMPLATE``, dropped afterwards."""
     import psycopg
+    from app.db.roles import database_sql
 
     name = f"t_{uuid.uuid4().hex}"
     with psycopg.connect(postgres_server.dsn("postgres"), autocommit=True) as admin:
         admin.execute(f'CREATE DATABASE "{name}" TEMPLATE "{template_database}"')
+    with psycopg.connect(postgres_server.dsn(name), autocommit=True) as admin:
+        for statement in database_sql(name):  # database ACLs are not copied from a template
+            admin.execute(statement)
     try:
         yield Database(server=postgres_server, name=name, dsn=postgres_server.dsn(name))
     finally:

@@ -16,6 +16,7 @@ from sqlalchemy import (
     Index,
     Integer,
     PrimaryKeyConstraint,
+    Sequence,
     SmallInteger,
     String,
     Text,
@@ -217,6 +218,10 @@ class MembershipApplication(Base):
     version: Mapped[int] = version_column()
 
     __mapper_args__ = versioned(version)
+
+
+# Member codes SBLL<NAME><YY><n> take n from this sequence; gaps are allowed (05 §6, DM-7).
+MEMBERSHIP_NUMBER_SEQ = Sequence("membership_number_seq", metadata=Base.metadata)
 
 
 class Membership(Base):
