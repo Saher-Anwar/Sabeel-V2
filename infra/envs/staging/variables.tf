@@ -20,6 +20,16 @@ variable "create_account_trail" {
   type        = bool
 }
 
+variable "db_instance_class" {
+  description = "RDS instance class: db.t4g.small in prod, db.t4g.micro in staging (ADR-05)."
+  type        = string
+}
+
+variable "db_multi_az" {
+  description = "RDS standby in the second AZ: prod only (ADR-05)."
+  type        = bool
+}
+
 variable "environment" {
   description = "Deployment environment: staging or prod (dev stacks use infra/envs/dev)."
   type        = string

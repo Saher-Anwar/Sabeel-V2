@@ -1,6 +1,7 @@
 locals {
-  # 01 §8.3: the account root administers the key but never uses it. Grants are deliberately absent
-  # (kms:CreateGrant would let an administrator hand themselves Decrypt without a policy change).
+  # 01 §8.3: the account root administers the key but never uses it. No grant actions here: CreateGrant
+  # would let an administrator hand themselves Decrypt. Deployers get CreateGrant only as a usage grant
+  # through a service, for AWS resources (RDS, M1-12; see the usage_grants validation).
   admin_actions = [
     "kms:CancelKeyDeletion",
     "kms:CreateAlias",

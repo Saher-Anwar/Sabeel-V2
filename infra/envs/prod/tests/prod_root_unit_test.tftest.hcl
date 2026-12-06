@@ -55,6 +55,16 @@ run "prod_tfvars_plan" {
   command = plan
 
   assert {
+    condition     = output.database.identifier == "sabeel-prod-db" && var.db_instance_class == "db.t4g.small" && var.db_multi_az == true
+    error_message = "prod: sabeel-prod-db on db.t4g.small, multi_az = true (ADR-05)."
+  }
+
+  assert {
+    condition     = tolist(local.deployer_arns) == tolist(["arn:aws:iam::111122223333:role/sabeel-ci-apply-prod"])
+    error_message = "Only the prod deploy role may create RDS grants on the data key (CR-3 §2.2, M1-12)."
+  }
+
+  assert {
     condition     = output.name_prefix == "sabeel-prod-"
     error_message = "Names are sabeel-prod- (00 Canonical names)."
   }

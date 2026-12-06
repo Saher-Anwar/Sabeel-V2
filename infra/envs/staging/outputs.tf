@@ -42,3 +42,15 @@ output "vpc_id" {
   description = "ID of the account's VPC (CR-5)."
   value       = data.aws_vpc.account.id
 }
+
+output "database" {
+  description = "The RDS instance: identifier, endpoint, DbiResourceId (rds-db:connect ARNs), sg-db and the break-glass master secret."
+  value = {
+    identifier             = module.database.identifier
+    address                = module.database.address
+    port                   = module.database.port
+    resource_id            = module.database.resource_id
+    security_group_id      = module.database.security_group_id
+    master_user_secret_arn = module.database.master_user_secret_arn
+  }
+}

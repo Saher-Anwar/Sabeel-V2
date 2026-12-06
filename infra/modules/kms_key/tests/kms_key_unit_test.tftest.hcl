@@ -105,3 +105,43 @@ run "rejects_deletion_window_out_of_range" {
 
   expect_failures = [var.deletion_window_in_days]
 }
+
+run "rds_deployer_grant_is_limited_to_aws_resources_via_rds" {
+  command = plan
+
+  variables {
+    usage_grants = [{
+      sid            = "DeployerCreatesRdsGrants"
+      principal_arns = ["arn:aws:iam::111122223333:role/sabeel-ci-apply-prod"]
+      actions        = ["kms:CreateGrant"]
+      via_services   = ["rds.us-east-1.amazonaws.com"]
+      conditions     = [{ test = "Bool", variable = "kms:GrantIsForAWSResource", values = ["true"] }]
+    }]
+  }
+
+  # The policy document is mocked, so check the statement that builds it.
+  assert {
+    condition = anytrue([
+      for s in data.aws_iam_policy_document.key.statement :
+      s.sid == "DeployerCreatesRdsGrants" &&
+      anytrue([for c in s.condition : c.variable == "kms:ViaService" && c.values == tolist(["rds.us-east-1.amazonaws.com"])]) &&
+      anytrue([for c in s.condition : c.variable == "kms:GrantIsForAWSResource" && c.test == "Bool" && c.values == tolist(["true"])])
+    ])
+    error_message = "CreateGrant must be conditioned on kms:ViaService and kms:GrantIsForAWSResource (M1-12)."
+  }
+}
+
+run "rejects_create_grant_without_aws_resource_condition" {
+  command = plan
+
+  variables {
+    usage_grants = [{
+      sid            = "Bad"
+      principal_arns = ["arn:aws:iam::111122223333:role/x"]
+      actions        = ["kms:CreateGrant"]
+      via_services   = ["rds.us-east-1.amazonaws.com"]
+    }]
+  }
+
+  expect_failures = [var.usage_grants]
+}
