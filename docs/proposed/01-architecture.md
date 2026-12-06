@@ -188,18 +188,18 @@ flowchart TB
     o4["Secrets Manager, KMS, CloudWatch, X-Ray, CloudTrail"]
     o5["S3 buckets"]
   end
-  subgraph VPC["VPC prod 10.40.0.0/20 (staging 10.41.0.0/20), DNS hostnames on, flow logs REJECT"]
+  subgraph VPC["Account VPC 10.40.0.0/16 (CR-5); prod block 10.40.16.0/20 shown, staging and dev alike; DNS hostnames on, flow logs REJECT"]
     igw["Internet Gateway"]
     s3gw["S3 gateway endpoint (route-table entry, free)"]
     subgraph AZA["AZ us-east-1a"]
-      pubA["public 10.40.0.0/26: NAT Gateway + EIP (staging: NAT instance t4g.nano, sg-nat)"]
-      prvA["private 10.40.2.0/24: Lambda ENIs (sg-api, sg-worker, sg-jobs, sg-migrate)"]
-      isoA["isolated 10.40.4.0/26: RDS primary (sg-db)"]
+      pubA["public 10.40.0.0/26 (shared): NAT Gateway + EIP (dev account: NAT instance t4g.nano, sg-nat)"]
+      prvA["private 10.40.18.0/24: Lambda ENIs (sg-api, sg-worker, sg-jobs, sg-migrate)"]
+      isoA["isolated 10.40.20.0/26: RDS primary (sg-db)"]
     end
     subgraph AZB["AZ us-east-1b"]
-      pubB["public 10.40.0.64/26: no NAT (cost, A-8)"]
-      prvB["private 10.40.3.0/24: Lambda ENIs"]
-      isoB["isolated 10.40.4.64/26: RDS standby"]
+      pubB["public 10.40.0.64/26 (shared): no NAT (cost, A-8)"]
+      prvB["private 10.40.19.0/24: Lambda ENIs"]
+      isoB["isolated 10.40.20.64/26: RDS standby"]
     end
   end
 
@@ -222,11 +222,11 @@ flowchart TB
 | Route tables | public → IGW. private (both AZs) → NAT in AZ a + S3 gateway endpoint. isolated → `local` only | RDS has no route out (NFR-21) |
 | `sg-api`, `sg-worker`, `sg-jobs`, `sg-migrate` | No ingress. Egress TCP 443 to `0.0.0.0/0` and TCP 5432 to `sg-db` only | Per-function SGs make flow logs attributable |
 | `sg-db` | Ingress TCP 5432 from the four app SGs. No egress rules | Only app Lambdas reach Postgres |
-| `sg-nat` (staging) | Ingress all from the private subnet CIDRs. Egress `0.0.0.0/0` | NAT instance |
+| `sg-nat` (dev account, CR-5) | Ingress all from the private subnet CIDRs. Egress `0.0.0.0/0` | NAT instance |
 | NACLs | Default on public and private. Isolated NACL allows only the VPC CIDR | Second layer around RDS |
 | Outside the VPC | API Gateway, Cognito, `auth-triggers`, SQS, Scheduler, SNS, SES, Secrets Manager, KMS, CloudWatch, CloudTrail, S3, Amplify | Managed regional services; VPC Lambdas reach them through NAT (S3 through the gateway endpoint) |
 | Not used | Interface endpoints (ADR-01, COS-2), RDS Proxy (ADR-05), second NAT (A-8, risk AR-1, accepted by the owner, 08 P2-13) | Cost |
-| CIDRs | 10.40/20 prod, 10.41/20 staging. No overlap with the account's other VPCs: two legacy 10.30.0.0/16 and the default 172.31.0.0/16 [CONFIRMED 2026-12-05, `ec2 DescribeVpcs`] | Allows peering for the ETL if the migration doc needs it |
+| CIDRs | **CR-5:** one VPC per account, 10.40.0.0/16, built by the bootstrap: public tier 10.40.0.0/20 (shared), prod 10.40.16.0/20, staging 10.40.32.0/20, dev 10.40.48.0/20, the subnets above at the same offsets in each block; each isolated NACL allows only its own block; one NAT per account (gateway in the legacy account). Before CR-5: 10.40/20 prod, 10.41/20 staging. No overlap with the account's other VPCs: two legacy 10.30.0.0/16 and the default 172.31.0.0/16 [CONFIRMED 2026-12-05, `ec2 DescribeVpcs`] | Allows peering for the ETL if the migration doc needs it |
 
 ## 4. Async and event flow
 
@@ -561,13 +561,13 @@ Every Lambda has its own role. All roles also get `logs:CreateLogStream`/`PutLog
 | Scheduler role | `lambda:InvokeFunction` on `jobs:live`; `sqs:SendMessage` on the Scheduler DLQ. Trust has `aws:SourceAccount` | — |
 | API Gateway | Resource policy on `api:live` with `SourceArn` = this API | — |
 | `ci-plan` (GitHub OIDC, PRs) | Read-only + state bucket read + lock-file write | Explicit deny `secretsmanager:GetSecretValue`, `s3:GetObject` on `private` |
-| `ci-apply-<env>` (GitHub OIDC, `main` + GitHub environment) | Deploy permissions limited by a permissions boundary to `sabeel-<env>-*` resources and the `Environment=<env>` tag; every role it creates must carry the same boundary, so staging cannot change prod, the legacy stack or Horilla (08 P2-25, 07 T-TF-07); `lambda:InvokeFunction` on `migrate`; `lambda:UpdateAlias` | Same deny as above; cannot change its own trust or boundary |
-| `ci-dev` (GitHub OIDC, dev account only, `preview.yml` and nightly apply tests; CR-3) | Deploy permissions limited by a permissions boundary to `sabeel-dev-*` and `sabeel-tftest-*` resources and the `Environment=dev` tag; every role it creates carries the same boundary | Any action outside the dev account; Organizations and billing actions |
+| `ci-apply-<env>` (GitHub OIDC, `main` + GitHub environment) | Deploy permissions limited by a permissions boundary to `sabeel-<env>-*` resources and the `Environment=<env>` tag, and no network but security groups in the account VPC (CR-5); every role it creates must carry the same boundary, so staging cannot change prod, the legacy stack or Horilla (08 P2-25, 07 T-TF-07); `lambda:InvokeFunction` on `migrate`; `lambda:UpdateAlias` | Same deny as above; cannot change its own trust or boundary |
+| `ci-dev` (GitHub OIDC, dev account only, `preview.yml` and nightly apply tests; CR-3) | Deploy permissions limited by a permissions boundary to `sabeel-dev-*` resources (nightly tests: `sabeel-dev-tftest-`, CR-5) and the `Environment=dev` tag; every role it creates carries the same boundary | Any action outside the dev account; Organizations and billing actions |
 | `ci-test` (GitHub OIDC, not for fork PRs) | `GetSecretValue` on the 3 `sabeel/ci/stripe/*` secrets (07 §5) | Every other secret; any write |
 | SES (service) | `sns:Publish` on `ses-events` through the topic policy (`aws:SourceAccount`) | — |
 | Humans | As today: each developer has their own admin role, managed by the owner outside this design (08 P2-27). Developers assume the break-glass role to read a secret | — |
 
-Trust policies for the OIDC roles pin `token.actions.githubusercontent.com:sub` to the repo plus `environment:<env>` (apply) or `pull_request` (plan).
+Trust policies for the OIDC roles pin `token.actions.githubusercontent.com:sub` to the repo (GitHub's immutable subject, with the owner and repo IDs, as the repo is set to send) plus `environment:<env>` (apply) or `pull_request` (plan).
 
 ### 8.2 Secrets Manager
 
@@ -627,14 +627,14 @@ infra/
 ├── .tflint.hcl                 # tflint + aws ruleset, naming and documented-variable rules
 ├── .checkov.yaml               # checkov config; each skip carries an in-code reason
 ├── global/
-│   ├── bootstrap/              # once per account (legacy account: the owner as admin; dev account: `environment = "dev"`, adds the `ci-dev` role, CR-3): state bucket, GitHub OIDC provider (none today), ci-plan and ci-apply-<env> roles + per-env boundaries, account BPA (ACLs), EBS encryption, Access Analyzer
+│   ├── bootstrap/              # once per account (legacy account: the owner as admin; dev account: `environment = "dev"`, adds the `ci-dev` role, CR-3): state bucket, GitHub OIDC provider (none today), ci-plan and ci-apply-<env> roles + per-env boundaries, account BPA (ACLs), EBS encryption, Access Analyzer, the account VPC (`modules/network`, CR-5)
 │   └── org/                    # applied by the payer admin: activate the `Environment` and `Component` cost-allocation tags (Q-28); no region SCP (08 P2-26)
 ├── envs/
 │   ├── dev/                    # on-demand per-developer stacks in the dev account (CR-3): variable `name`, smaller settings, no reserved concurrency
 │   ├── staging/                # root module: terraform.tf, backend.tf, providers.tf, main.tf (module calls), variables.tf, outputs.tf, terraform.tfvars
 │   └── prod/                   # same files; differences only in terraform.tfvars
 └── modules/
-    ├── network/                # VPC, 3-tier subnets, IGW, NAT (gateway or instance), S3 gateway endpoint, flow logs, NACLs
+    ├── network/                # the account VPC (CR-5, used by the bootstrap): subnets per env, IGW, one NAT, S3 endpoint, flow logs, NACLs
     ├── kms_key/                # CMK + optional replica + key policy from role ARNs
     ├── database/               # RDS instance, subnet + parameter groups, sg-db, managed master secret
     ├── identity/               # Cognito pool, app client, trigger wiring, SES sending config
@@ -678,7 +678,7 @@ infra/
 | ARC-9 / STR-7 | §7 Lambda timeouts, A-4 | Webhook does no Stripe call inline; no DB on login |
 | ARC-10 | A-2 | No Lambda-to-Lambda calls; outbox + SQS |
 | ARC-11 | §7 API Gateway | Custom domain, `$default` stage, CORS allow-list; CORS on authorizer 401s to be verified (OQ-A8) |
-| ARC-12 / COS-5 | ADR-09 | Accepted by the owner (08 P2-25, 00 R-13): staging and prod are separate deployments (own VPC, DB, keys, `sabeel-<env>-` names, IAM boundaries) in the existing account, next to Horilla and the legacy stack until switch-off |
+| ARC-12 / COS-5 | ADR-09 | Accepted by the owner (08 P2-25, 00 R-13): staging and prod are separate deployments (own subnets in the account VPC per CR-5, DB, keys, `sabeel-<env>-` names, IAM boundaries) in the existing account, next to Horilla and the legacy stack until switch-off |
 | ARC-13 | A-4 | Single identity key `sub`; no cross-store trigger writes |
 | ARC-14 | A-15, §7 S3 | PII and public media split; lifecycle on uploads |
 | ARC-15 | A-5, §7 Cognito | Staff MFA; one filtered `ListUsers`; triggers attached by Terraform |

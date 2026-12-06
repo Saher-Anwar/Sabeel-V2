@@ -1,0 +1,13 @@
+locals {
+  name_prefix   = "sabeel-dev-${var.name}-"
+  secret_prefix = "sabeel/dev/${var.name}/"
+
+  # Secrets of 01 §8.2 / ADR-14, created empty. Readers are the Lambda roles, which arrive in M3; until
+  # then nobody may read them.
+  secrets = {
+    "stripe/org-key-api"                      = { description = "Restricted Stripe org key, api permissions (ADR-06, ADR-14)" }
+    "stripe/org-key-worker"                   = { description = "Restricted Stripe org key, worker permissions (ADR-06, ADR-14)" }
+    "stripe/event-destination-signing-secret" = { description = "whsec_ of the Stripe org event destination (ADR-13, ADR-14)" }
+    "turnstile-secret"                        = { description = "Cloudflare Turnstile secret key (08 P2-14, ADR-14)" }
+  }
+}
