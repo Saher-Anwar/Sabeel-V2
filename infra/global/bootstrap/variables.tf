@@ -43,8 +43,19 @@ variable "hosts_staging_prod" {
   default     = true
 }
 
+variable "github_oidc_subject" {
+  description = "Subject prefix in this repo's GitHub OIDC tokens. The repo uses immutable subjects: repo:<owner>@<owner id>/<name>@<repo id> (public IDs), so a renamed or re-created repo cannot match."
+  type        = string
+  default     = "repo:Saher-Anwar@77479135/Sabeel-V2@1484747686"
+
+  validation {
+    condition     = can(regex("^repo:[A-Za-z0-9_.-]+@[0-9]+/[A-Za-z0-9_.-]+@[0-9]+$", var.github_oidc_subject))
+    error_message = "github_oidc_subject must be repo:<owner>@<owner id>/<name>@<repo id>."
+  }
+}
+
 variable "github_repository" {
-  description = "owner/name of the GitHub repository whose workflows may assume the CI roles (CR-3 P3-10)."
+  description = "owner/name of the GitHub repository (CR-3 P3-10), for the Repository tag; the trust policies use github_oidc_subject."
   type        = string
   default     = "Saher-Anwar/Sabeel-V2"
 

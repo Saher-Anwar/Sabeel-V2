@@ -83,7 +83,7 @@ run "dev_account_has_ci_dev_and_ci_plan" {
     condition = alltrue([
       for s in data.aws_iam_policy_document.deploy_trust["dev"].statement : anytrue([
         for c in s.condition : c.variable == "token.actions.githubusercontent.com:sub" &&
-        c.values == tolist(["repo:Saher-Anwar/Sabeel-V2:environment:dev"])
+        c.values == tolist(["repo:Saher-Anwar@77479135/Sabeel-V2@1484747686:environment:dev"])
       ])
     ])
     error_message = "ci-dev trusts only the dev GitHub environment of this repo."
@@ -166,7 +166,7 @@ run "legacy_account_has_staging_and_prod_roles" {
     condition = alltrue([
       for s in data.aws_iam_policy_document.deploy_trust["prod"].statement : anytrue([
         for c in s.condition : c.variable == "token.actions.githubusercontent.com:sub" &&
-        c.values == tolist(["repo:Saher-Anwar/Sabeel-V2:environment:production"])
+        c.values == tolist(["repo:Saher-Anwar@77479135/Sabeel-V2@1484747686:environment:production"])
       ])
     ])
     error_message = "ci-apply-prod trusts only the `production` environment, which has required reviewers (ADR-09, P3-12)."
@@ -204,7 +204,7 @@ run "plan_role_trusts_pull_requests_and_main_only" {
     condition = alltrue([
       for s in data.aws_iam_policy_document.plan_trust.statement : anytrue([
         for c in s.condition : c.variable == "token.actions.githubusercontent.com:sub" &&
-        toset(c.values) == toset(["repo:Saher-Anwar/Sabeel-V2:pull_request", "repo:Saher-Anwar/Sabeel-V2:ref:refs/heads/main"])
+        toset(c.values) == toset(["repo:Saher-Anwar@77479135/Sabeel-V2@1484747686:pull_request", "repo:Saher-Anwar@77479135/Sabeel-V2@1484747686:ref:refs/heads/main"])
       ])
     ])
     error_message = "ci-plan trusts pull requests and main of this repo only."
@@ -296,4 +296,15 @@ run "rejects_bad_repository" {
   }
 
   expect_failures = [var.github_repository]
+}
+
+run "rejects_mutable_oidc_subject" {
+  command = plan
+
+  variables {
+    environment         = "dev"
+    github_oidc_subject = "repo:Saher-Anwar/Sabeel-V2"
+  }
+
+  expect_failures = [var.github_oidc_subject]
 }

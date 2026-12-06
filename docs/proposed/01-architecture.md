@@ -567,7 +567,7 @@ Every Lambda has its own role. All roles also get `logs:CreateLogStream`/`PutLog
 | SES (service) | `sns:Publish` on `ses-events` through the topic policy (`aws:SourceAccount`) | — |
 | Humans | As today: each developer has their own admin role, managed by the owner outside this design (08 P2-27). Developers assume the break-glass role to read a secret | — |
 
-Trust policies for the OIDC roles pin `token.actions.githubusercontent.com:sub` to the repo plus `environment:<env>` (apply) or `pull_request` (plan).
+Trust policies for the OIDC roles pin `token.actions.githubusercontent.com:sub` to the repo (GitHub's immutable subject, with the owner and repo IDs, as the repo is set to send) plus `environment:<env>` (apply) or `pull_request` (plan).
 
 ### 8.2 Secrets Manager
 

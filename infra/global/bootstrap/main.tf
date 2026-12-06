@@ -66,7 +66,7 @@ data "aws_iam_policy_document" "deploy_trust" {
     condition {
       test     = "StringEquals"
       variable = "${local.oidc_host}:sub"
-      values   = ["repo:${var.github_repository}:environment:${each.value.github_env}"]
+      values   = ["${var.github_oidc_subject}:environment:${each.value.github_env}"]
     }
   }
 }
@@ -359,8 +359,8 @@ data "aws_iam_policy_document" "plan_trust" {
       test     = "StringEquals"
       variable = "${local.oidc_host}:sub"
       values = [
-        "repo:${var.github_repository}:pull_request",
-        "repo:${var.github_repository}:ref:refs/heads/main",
+        "${var.github_oidc_subject}:pull_request",
+        "${var.github_oidc_subject}:ref:refs/heads/main",
       ]
     }
   }
