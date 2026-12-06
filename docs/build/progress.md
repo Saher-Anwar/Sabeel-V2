@@ -10,7 +10,7 @@ Status values: `not started` · `in progress` · `blocked` · `done`.
 | Setup | done | `main` | 2026-12-05: preflight passed (AWS dev account 851725288046, not prod; Stripe test keys only, live keys of the old repo's MCP servers accepted as out of scope by the owner). `.claude/settings.json` + guard hook, `.gitignore`, CLAUDE.md Phase 3 section, backlog, this file |
 | CR-3 Environments & gap fixes | in progress (owner review) | `docs/cr-3-environments` | 2026-12-05: [CR-3](../proposed/cr-3-environments.md) records owner answers P3-1 – P3-7 (dev stacks, CI-only staging/prod, 4 sandbox accounts, new repo, OQ-6) and fixes G-1, G-3 – G-9, G-11, G-13 across 00, 01, 06, 07, 08, 09, CLAUDE.md, the guard hook and the backlog. Then P3-8 – P3-11: G-2 fixtures rewritten, dev account kept, repo `Saher-Anwar/Sabeel-V2`, dev account cleaned (all but `Bill_Watch`). P3-12: repo public, so the prod approval uses environment required reviewers. No gap open. Owner actions in CR-3 §8 (incl. blocking the legacy key routes) |
 | M0 Scaffold, tooling & CI | done, except two checks that need a push or an arm64 host (see M0 notes) | `milestone/M0-scaffold` | 2026-12-05: M0.1 – M0.6 built and green locally and in a fresh clone; M0.7 is a human checklist. Not merged, not pushed. Details in *M0 notes* below |
-| M1 Terraform foundation | in progress | `milestone/M1-terraform-foundation` | 2026-12-05: M1.1 – M1.7 built and tested, code review done; dev bootstrap applied, the first dev stack applied, destroyed and re-applied (M1.7). Staging and prod use the dev account for now (CR-4); one VPC per account, built by the bootstrap (CR-5, closes G-17 and G-18). PR open; the staging and prod plans are checked by its CI (CLAUDE.md: CI only). Open: G-19. Not merged. Details in *M1 notes* |
+| M1 Terraform foundation | done | `milestone/M1-terraform-foundation` | 2026-12-05: M1.1 – M1.7 built and tested, code review done; dev bootstrap applied, the first dev stack applied, destroyed and re-applied (M1.7). Staging and prod use the dev account for now (CR-4); one VPC per account, built by the bootstrap (CR-5, closes G-17 and G-18). PR #3: CI green, including the first staging and prod plans (15 to add each). Open: G-19. Not merged. Details in *M1 notes* |
 | M2 Data layer & migrations | not started | `milestone/m2-data-layer` | |
 | M3 API skeleton, auth & RBAC | not started | `milestone/m3-api-auth-rbac` | |
 | M4 Async backbone | not started | `milestone/m4-async-backbone` | |
@@ -72,7 +72,8 @@ PR comment and summary edge cases; `plan.bin` ignored. G-18 needed a CR: CR-5.
 
 **Open**
 * G-19 (backlog): staging and prod move to the legacy account before M18 (CR-4 §4).
-* The staging and prod plans run first on the M1 pull request.
+* PR #3, first CI run: the plan jobs could not assume `sabeel-ci-plan`, because the repo sends GitHub's immutable
+  OIDC subject (owner and repo IDs). The trust policies now use it; the re-run passed every stage.
 * NAT egress was checked from the instance only (iptables set up); the first end-to-end check is a Lambda in M3.
 * The M3 – M14 reserve in T-TF-07 is an estimate from 01 §7; each milestone that adds a service replaces it with the
   real statements.
