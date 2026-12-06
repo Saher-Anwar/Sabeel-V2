@@ -12,6 +12,18 @@ mock_provider "aws" {
     }
   }
 
+  mock_data "aws_vpc" {
+    defaults = {
+      id = "vpc-0123456789abcdef0"
+    }
+  }
+
+  mock_data "aws_subnets" {
+    defaults = {
+      ids = ["subnet-0bbbbbbbbbbbbbbbb", "subnet-0aaaaaaaaaaaaaaaa"]
+    }
+  }
+
   mock_data "aws_iam_policy_document" {
     defaults = {
       json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}"
@@ -53,6 +65,11 @@ run "dev_stack_names_and_secrets" {
       "turnstile-secret"                        = "sabeel/dev/alice/turnstile-secret"
     }
     error_message = "The ADR-14 secrets exist, empty, under sabeel/dev/<name>/."
+  }
+
+  assert {
+    condition     = output.vpc_id == "vpc-0123456789abcdef0" && output.private_subnet_ids == tolist(["subnet-0aaaaaaaaaaaaaaaa", "subnet-0bbbbbbbbbbbbbbbb"])
+    error_message = "The root uses the account VPC and its environment's subnets, and builds no network (CR-5)."
   }
 }
 
@@ -114,4 +131,14 @@ run "rejects_expiry_without_utc" {
   }
 
   expect_failures = [var.expires_at]
+}
+
+run "rejects_reserved_tftest_name" {
+  command = plan
+
+  variables {
+    name = "tftest"
+  }
+
+  expect_failures = [var.name]
 }

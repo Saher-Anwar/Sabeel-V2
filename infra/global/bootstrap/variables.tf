@@ -26,6 +26,17 @@ variable "environment" {
   }
 }
 
+variable "nat_az" {
+  description = "AZ of the account's single NAT: a or b (NAT-AZ runbook, 01 §9, 08 P2-13)."
+  type        = string
+  default     = "a"
+
+  validation {
+    condition     = contains(["a", "b"], var.nat_az)
+    error_message = "nat_az must be a or b."
+  }
+}
+
 variable "hosts_staging_prod" {
   description = "Dev account only: also create the staging and prod CI roles here, until the legacy account takes them over (CR-4). Set to false when it does."
   type        = bool

@@ -12,6 +12,18 @@ mock_provider "aws" {
     }
   }
 
+  mock_data "aws_region" {
+    defaults = {
+      region = "us-east-1"
+    }
+  }
+
+  mock_data "aws_ami" {
+    defaults = {
+      id = "ami-0123456789abcdef0"
+    }
+  }
+
   mock_resource "aws_iam_policy" {
     defaults = {
       arn = "arn:aws:iam::111122223333:policy/sabeel-boundary-x"
@@ -104,6 +116,16 @@ run "dev_account_hosts_staging_and_prod_for_now" {
     condition     = length(module.account_trail) == 1 && length(aws_budgets_budget.dev_account) == 1
     error_message = "Still one account trail and one account budget (01 A-12, CR-3 §2.1)."
   }
+
+  assert {
+    condition     = module.network.vpc_cidr == "10.40.0.0/16" && toset(keys(module.network.environments)) == toset(["dev", "staging", "prod"])
+    error_message = "One VPC for the account, with subnets for dev, staging and prod (CR-4, CR-5)."
+  }
+
+  assert {
+    condition     = length(module.network.environments["prod"].private_subnet_ids) == 2
+    error_message = "Each environment has two private subnets (01 §3)."
+  }
 }
 
 run "legacy_account_has_staging_and_prod_roles" {
@@ -163,6 +185,11 @@ run "legacy_account_has_staging_and_prod_roles" {
   assert {
     condition     = toset([for e, p in aws_iam_policy.boundary : p.name]) == toset(["sabeel-boundary-staging", "sabeel-boundary-prod"])
     error_message = "One boundary per environment."
+  }
+
+  assert {
+    condition     = toset(keys(module.network.environments)) == toset(["staging", "prod"])
+    error_message = "The legacy account's VPC has staging and prod subnets only (CR-5)."
   }
 }
 

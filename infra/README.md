@@ -4,7 +4,7 @@ Terraform only; the layout is fixed by [01 §10](../docs/proposed/01-architectur
 environments by [CR-3](../docs/proposed/cr-3-environments.md).
 
 ```
-global/bootstrap/            once per account (M1.1): state bucket, GitHub OIDC, CI roles + boundaries, guardrails
+global/bootstrap/            once per account (M1.1): state bucket, GitHub OIDC, CI roles + boundaries, guardrails, the VPC (CR-5)
 global/org/                  payer-admin settings (cost-allocation tags); empty
 envs/dev/                    one stack per developer in the dev account (CR-3 §2.1)
 envs/{staging,prod}/         the legacy account (for now the dev account, CR-4); differences only in terraform.tfvars

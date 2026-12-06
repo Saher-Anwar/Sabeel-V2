@@ -10,7 +10,7 @@ import json
 from typing import Any
 
 import pytest
-from scripts.tf_boundary_check import invalid_resource_arns
+from scripts.tf_boundary_check import invalid_resource_arns, later_services_reserve
 
 
 def _policy(*statements: dict[str, Any]) -> str:
@@ -58,3 +58,33 @@ def test_arn_without_a_service_is_reported(arn: str) -> None:
         {"Sid": "Deny", "Effect": "Deny", "Action": "*", "NotResource": [arn]},
     )
     assert invalid_resource_arns(policy) == [f"Own: {arn}", f"Deny: {arn}"]
+
+
+def _boundary(*names: str) -> str:
+    return _policy(
+        {"Sid": "ReadMetadata", "Effect": "Allow", "Action": ["sns:Get*"], "Resource": "*"},
+        {
+            "Sid": "OwnNamedResources",
+            "Effect": "Allow",
+            "Action": ["sns:*"],
+            "Resource": [f"arn:aws:s3:::{n}" for n in names],
+        },
+    )
+
+
+_PLAN = _policy(
+    {"Sid": "ReadMetadata", "Effect": "Allow", "Action": ["sns:Get*", "sqs:List*"], "Resource": "*"}
+)
+
+
+@pytest.mark.tid("T-TF-07")
+def test_reserve_counts_every_name_prefix_and_missing_read() -> None:
+    one = later_services_reserve("dev", "111122223333", _boundary("sabeel-dev-*"), _PLAN)
+    two = later_services_reserve(
+        "dev", "111122223333", _boundary("sabeel-dev-*", "sabeel-x-*"), _PLAN
+    )
+    no_reads = later_services_reserve(
+        "dev", "111122223333", _boundary("sabeel-dev-*"), _boundary("sabeel-dev-*")
+    )
+    assert two > one > no_reads > 0
+    assert one - no_reads == len('"sqs:List*",')

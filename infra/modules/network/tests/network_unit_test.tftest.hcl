@@ -1,5 +1,5 @@
-# T-TF-01 (network): 01 §3 layout, single NAT by type and AZ, no 0.0.0.0/0 ingress, isolated tier with no
-# route out, REJECT flow logs.
+# T-TF-01 (network): one VPC per account (CR-5) with the 01 §3 tiers per environment, single NAT by type
+# and AZ, no 0.0.0.0/0 ingress, isolated tiers with no route out and only their own /20, REJECT flow logs.
 mock_provider "aws" {
 
   mock_data "aws_caller_identity" {
@@ -28,13 +28,13 @@ mock_provider "aws" {
 
   mock_resource "aws_cloudwatch_log_group" {
     defaults = {
-      arn = "arn:aws:logs:us-east-1:111122223333:log-group:sabeel-prod-vpc-flow-logs"
+      arn = "arn:aws:logs:us-east-1:111122223333:log-group:sabeel-account-vpc-flow-logs"
     }
   }
 
   mock_resource "aws_iam_role" {
     defaults = {
-      arn = "arn:aws:iam::111122223333:role/sabeel-prod-vpc-flow-logs"
+      arn = "arn:aws:iam::111122223333:role/sabeel-account-vpc-flow-logs"
     }
   }
 }
@@ -65,27 +65,50 @@ override_resource {
 }
 
 variables {
-  name_prefix = "sabeel-prod-"
-  vpc_cidr    = "10.40.0.0/20"
-  nat_type    = "gateway"
-  tags        = { Component = "network" }
+  name_prefix  = "sabeel-account-"
+  vpc_cidr     = "10.40.0.0/16"
+  environments = ["dev", "staging", "prod"]
+  nat_type     = "gateway"
+  tags         = { Component = "network", Environment = "shared" }
 }
 
-run "prod_layout_matches_01_section_3" {
+run "one_vpc_with_a_fixed_block_per_environment" {
   command = plan
 
   assert {
-    condition = (
-      aws_subnet.public["a"].cidr_block == "10.40.0.0/26" && aws_subnet.public["b"].cidr_block == "10.40.0.64/26" &&
-      aws_subnet.private["a"].cidr_block == "10.40.2.0/24" && aws_subnet.private["b"].cidr_block == "10.40.3.0/24" &&
-      aws_subnet.isolated["a"].cidr_block == "10.40.4.0/26" && aws_subnet.isolated["b"].cidr_block == "10.40.4.64/26"
-    )
-    error_message = "Subnet CIDRs must follow 01 §3."
+    condition     = aws_subnet.public["a"].cidr_block == "10.40.0.0/26" && aws_subnet.public["b"].cidr_block == "10.40.0.64/26"
+    error_message = "The shared public tier is in 10.40.0.0/20 (CR-5)."
   }
 
   assert {
-    condition     = aws_subnet.private["a"].availability_zone == "us-east-1a" && aws_subnet.private["b"].availability_zone == "us-east-1b"
+    condition = (
+      aws_subnet.private["prod-a"].cidr_block == "10.40.18.0/24" && aws_subnet.private["prod-b"].cidr_block == "10.40.19.0/24" &&
+      aws_subnet.isolated["prod-a"].cidr_block == "10.40.20.0/26" && aws_subnet.isolated["prod-b"].cidr_block == "10.40.20.64/26"
+    )
+    error_message = "Prod keeps the 01 §3 offsets inside 10.40.16.0/20 (CR-5)."
+  }
+
+  assert {
+    condition     = aws_subnet.private["staging-a"].cidr_block == "10.40.34.0/24" && aws_subnet.private["dev-a"].cidr_block == "10.40.50.0/24"
+    error_message = "Staging is in 10.40.32.0/20, dev in 10.40.48.0/20 (CR-5)."
+  }
+
+  assert {
+    condition     = aws_subnet.private["prod-a"].availability_zone == "us-east-1a" && aws_subnet.private["prod-b"].availability_zone == "us-east-1b"
     error_message = "Two AZs, a and b."
+  }
+
+  assert {
+    condition = alltrue(concat(
+      [for k, s in aws_subnet.private : s.tags["Environment"] == split("-", k)[0]],
+      [for k, s in aws_subnet.isolated : s.tags["Environment"] == split("-", k)[0]],
+    ))
+    error_message = "Private and isolated subnets carry their environment's tag: only its CI role may use them (01 §8.1)."
+  }
+
+  assert {
+    condition     = aws_vpc.main.tags["Environment"] == "shared" && aws_route_table.private["prod"].tags["Environment"] == "shared"
+    error_message = "The VPC and route tables belong to no environment, so no CI role can change them (CR-5)."
   }
 
   assert {
@@ -97,10 +120,23 @@ run "prod_layout_matches_01_section_3" {
     condition     = aws_vpc.main.enable_dns_hostnames && aws_vpc.main.enable_dns_support
     error_message = "DNS hostnames on (01 §3)."
   }
+}
+
+run "blocks_do_not_move_when_an_environment_leaves" {
+  command = plan
+
+  variables {
+    environments = ["staging", "prod"]
+  }
 
   assert {
-    condition     = aws_vpc.main.tags["Component"] == "network"
-    error_message = "Required tags must reach every resource."
+    condition     = aws_subnet.private["prod-a"].cidr_block == "10.40.18.0/24" && aws_subnet.private["staging-a"].cidr_block == "10.40.34.0/24"
+    error_message = "Removing dev (CR-4 §4) must not move the staging or prod subnets."
+  }
+
+  assert {
+    condition     = length(aws_subnet.private) == 4 && length(aws_route_table.private) == 2
+    error_message = "Only the listed environments get subnets."
   }
 }
 
@@ -118,8 +154,10 @@ run "gateway_nat_in_az_a_by_default" {
   }
 
   assert {
-    condition     = aws_route.private_via_nat_gateway[0].destination_cidr_block == "0.0.0.0/0" && aws_route.private_via_nat_gateway[0].nat_gateway_id == aws_nat_gateway.main[0].id && length(aws_route.private_via_nat_instance) == 0
-    error_message = "Private subnets route 0.0.0.0/0 to the NAT."
+    condition = alltrue([
+      for r in aws_route.private_via_nat : r.destination_cidr_block == "0.0.0.0/0" && r.nat_gateway_id == aws_nat_gateway.main[0].id
+    ]) && length(aws_route.private_via_nat) == 3
+    error_message = "Every environment's private tier routes 0.0.0.0/0 to the one NAT."
   }
 }
 
@@ -141,13 +179,11 @@ run "nat_az_b_moves_only_the_nat" {
   }
 }
 
-run "staging_nat_instance" {
+run "dev_account_nat_instance" {
   command = plan
 
   variables {
-    name_prefix = "sabeel-staging-"
-    vpc_cidr    = "10.41.0.0/20"
-    nat_type    = "instance"
+    nat_type = "instance"
   }
 
   assert {
@@ -171,12 +207,14 @@ run "staging_nat_instance" {
   }
 
   assert {
-    condition     = aws_instance.nat[0].user_data_replace_on_change && strcontains(aws_instance.nat[0].user_data, "swapon")
-    error_message = "NAT setup must add swap before dnf (OOM on t4g.nano) and rerun when it changes."
+    condition     = aws_instance.nat[0].user_data_replace_on_change && strcontains(aws_instance.nat[0].user_data, "swapon") && strcontains(aws_instance.nat[0].user_data, "-s 10.40.0.0/16")
+    error_message = "NAT setup adds swap before dnf (OOM on t4g.nano), masquerades the whole VPC and reruns when it changes."
   }
 
   assert {
-    condition     = toset([for r in aws_vpc_security_group_ingress_rule.nat_https : r.cidr_ipv4]) == toset(["10.41.2.0/24", "10.41.3.0/24"])
+    condition = toset([for r in aws_vpc_security_group_ingress_rule.nat_https : r.cidr_ipv4]) == toset([
+      "10.40.18.0/24", "10.40.19.0/24", "10.40.34.0/24", "10.40.35.0/24", "10.40.50.0/24", "10.40.51.0/24",
+    ])
     error_message = "The NAT accepts traffic only from the private subnets."
   }
 
@@ -186,8 +224,8 @@ run "staging_nat_instance" {
   }
 
   assert {
-    condition     = length(aws_route.private_via_nat_instance) == 1 && length(aws_route.private_via_nat_gateway) == 0
-    error_message = "Private subnets route 0.0.0.0/0 to the NAT instance."
+    condition     = alltrue([for r in aws_route.private_via_nat : r.nat_gateway_id == null])
+    error_message = "Private tiers route to the NAT instance, not a gateway."
   }
 }
 
@@ -209,20 +247,21 @@ run "no_ingress_from_anywhere" {
   }
 }
 
-run "isolated_tier_has_no_route_out" {
+run "isolated_tiers_are_closed" {
   command = plan
 
   assert {
-    condition     = length(aws_route_table.isolated.route) == 0
-    error_message = "The isolated route table has the local route only (01 §3)."
+    condition     = alltrue([for rt in aws_route_table.isolated : length(rt.route) == 0])
+    error_message = "Isolated route tables have the local route only (01 §3)."
   }
 
   assert {
-    condition = alltrue(concat(
-      [for r in aws_network_acl.isolated.ingress : r.cidr_block == var.vpc_cidr],
-      [for r in aws_network_acl.isolated.egress : r.cidr_block == var.vpc_cidr],
-    ))
-    error_message = "The isolated NACL allows only the VPC CIDR."
+    condition = alltrue(flatten([
+      for e, acl in aws_network_acl.isolated : [
+        for r in setunion(acl.ingress, acl.egress) : r.cidr_block == { prod = "10.40.16.0/20", staging = "10.40.32.0/20", dev = "10.40.48.0/20" }[e]
+      ]
+    ]))
+    error_message = "Each isolated NACL allows only its environment's /20: staging cannot reach the prod database (CR-5)."
   }
 
   assert {
@@ -245,27 +284,34 @@ run "reject_flow_logs" {
   }
 }
 
-run "boundary_applied_to_roles" {
+run "rejects_non_16_cidr" {
   command = plan
 
   variables {
-    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/sabeel-boundary-prod"
-  }
-
-  assert {
-    condition     = aws_iam_role.flow_logs.permissions_boundary == "arn:aws:iam::111122223333:policy/sabeel-boundary-prod"
-    error_message = "Roles carry the environment boundary (01 §8.1)."
-  }
-}
-
-run "rejects_non_20_cidr" {
-  command = plan
-
-  variables {
-    vpc_cidr = "10.40.0.0/16"
+    vpc_cidr = "10.40.0.0/20"
   }
 
   expect_failures = [var.vpc_cidr]
+}
+
+run "rejects_environment_prefix" {
+  command = plan
+
+  variables {
+    name_prefix = "sabeel-prod-"
+  }
+
+  expect_failures = [var.name_prefix]
+}
+
+run "rejects_unknown_environment" {
+  command = plan
+
+  variables {
+    environments = ["qa"]
+  }
+
+  expect_failures = [var.environments]
 }
 
 run "rejects_bad_nat_type" {

@@ -12,6 +12,18 @@ mock_provider "aws" {
     }
   }
 
+  mock_data "aws_vpc" {
+    defaults = {
+      id = "vpc-0123456789abcdef0"
+    }
+  }
+
+  mock_data "aws_subnets" {
+    defaults = {
+      ids = ["subnet-0bbbbbbbbbbbbbbbb", "subnet-0aaaaaaaaaaaaaaaa"]
+    }
+  }
+
   mock_data "aws_iam_policy_document" {
     defaults = {
       json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}"
@@ -61,6 +73,11 @@ run "prod_tfvars_plan" {
     condition     = output.secret_names["stripe/org-key-api"] == "sabeel/prod/stripe/org-key-api"
     error_message = "Secrets live under sabeel/prod/ (ADR-14)."
   }
+
+  assert {
+    condition     = output.vpc_id == "vpc-0123456789abcdef0" && output.private_subnet_ids == tolist(["subnet-0aaaaaaaaaaaaaaaa", "subnet-0bbbbbbbbbbbbbbbb"])
+    error_message = "The root uses the account VPC and its environment's subnets, and builds no network (CR-5)."
+  }
 }
 
 run "prod_owns_the_legacy_account_trail" {
@@ -106,42 +123,3 @@ run "rejects_zero_budget" {
   expect_failures = [var.budget_limit_usd]
 }
 
-run "rejects_bad_nat_type" {
-  command = plan
-
-  variables {
-    nat_type = "none"
-  }
-
-  expect_failures = [var.nat_type]
-}
-
-run "rejects_nat_az_c" {
-  command = plan
-
-  variables {
-    nat_az = "c"
-  }
-
-  expect_failures = [var.nat_az]
-}
-
-run "rejects_overlapping_cidr" {
-  command = plan
-
-  variables {
-    vpc_cidr = "10.30.0.0/20"
-  }
-
-  expect_failures = [var.vpc_cidr]
-}
-
-run "rejects_long_flow_log_retention" {
-  command = plan
-
-  variables {
-    flow_log_retention_days = 90
-  }
-
-  expect_failures = [var.flow_log_retention_days]
-}

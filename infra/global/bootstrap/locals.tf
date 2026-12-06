@@ -12,21 +12,21 @@ locals {
   deploy_envs = var.environment == "legacy" ? ["staging", "prod"] : concat(["dev"], var.hosts_staging_prod ? ["staging", "prod"] : [])
 
   # Per deployable environment: CI role, the GitHub environment in the OIDC subject, and the names it owns.
-  # Dev also owns the throwaway sabeel-tftest- prefix of the nightly apply tests (CR-3 §2.5, T-TF-05).
+  # Nightly apply tests use sabeel-dev-tftest-, inside dev's names (CR-5, T-TF-05).
   envs = {
     for e in local.deploy_envs : e => {
       role_name     = e == "dev" ? "sabeel-ci-dev" : "sabeel-ci-apply-${e}"
       boundary_name = "sabeel-boundary-${e}"
       guard_name    = "sabeel-ci-guard-${e}"
       github_env    = e == "prod" ? "production" : e # ADR-09: the approval gate is the `production` environment
-      names         = e == "dev" ? ["sabeel-dev-*", "sabeel-tftest-*"] : ["sabeel-${e}-*"]
-      secrets       = e == "dev" ? ["sabeel/dev/*", "sabeel/tftest/*"] : ["sabeel/${e}/*"]
+      names         = ["sabeel-${e}-*"]
+      secrets       = ["sabeel/${e}/*"]
       state_prefix  = "envs/${e}/"
     }
   }
 
-  # Services allowed by name: ARN region ("" where IAM rejects any) and resource-type prefix. Only M1's
-  # services fit the 6,144-character limit; later milestones extend it (backlog G-17).
+  # Services allowed by name: ARN region ("" where IAM rejects any) and resource-type prefix. T-TF-07
+  # keeps room in the 6,144 characters for the services M3 - M14 add (G-17, CR-5).
   named_arns = {
     budgets    = { region = "", type = "budget/" }
     cloudtrail = { region = "*", type = "trail/" }
@@ -46,20 +46,13 @@ locals {
   # Services whose ARNs hold only an ID: allowed by the Environment tag instead (01 §8.1).
   tag_services = ["ec2", "kms"]
 
-  # aws:RequestTag covers every resource of a call, so each type a create call only references gets its
-  # own statement; otherwise a deploy role could build inside a legacy VPC.
+  # CI builds no network (CR-5): only security groups and their rules, tagged with its environment.
   ec2_create_groups = [
     {
-      sid     = "CreateTaggedEc2"
-      types   = ["instance", "internet-gateway", "launch-template", "natgateway", "network-acl", "security-group-rule", "volume", "vpc-endpoint", "vpc-flow-log"]
-      actions = ["ec2:AuthorizeSecurityGroupEgress", "ec2:AuthorizeSecurityGroupIngress", "ec2:CreateFlowLogs", "ec2:CreateInternetGateway", "ec2:CreateLaunchTemplate", "ec2:CreateNatGateway", "ec2:CreateNetworkAcl", "ec2:CreateVpcEndpoint", "ec2:RunInstances"]
+      sid     = "CreateTaggedSg"
+      types   = ["security-group", "security-group-rule"]
+      actions = ["ec2:AuthorizeSecurityGroupEgress", "ec2:AuthorizeSecurityGroupIngress", "ec2:CreateSecurityGroup"]
     },
-    { sid = "CreateTaggedVpc", types = ["vpc"], actions = ["ec2:CreateVpc"] },
-    { sid = "CreateTaggedSubnet", types = ["subnet"], actions = ["ec2:CreateSubnet"] },
-    { sid = "CreateTaggedSg", types = ["security-group"], actions = ["ec2:CreateSecurityGroup"] },
-    { sid = "CreateTaggedEip", types = ["elastic-ip"], actions = ["ec2:AllocateAddress"] },
-    { sid = "CreateTaggedRtb", types = ["route-table"], actions = ["ec2:CreateRouteTable"] },
-    { sid = "CreateTaggedEni", types = ["network-interface"], actions = ["ec2:CreateNetworkInterface", "ec2:RunInstances"] },
   ]
 
   # Metadata reads Terraform needs to refresh state. Object, log-event, secret-value and user-list reads

@@ -32,6 +32,11 @@ variable "name" {
     condition     = can(regex("^[a-z]{2,12}$", var.name))
     error_message = "name must be 2-12 lowercase letters."
   }
+
+  validation {
+    condition     = var.name != "tftest"
+    error_message = "tftest is reserved: the nightly apply tests use sabeel-dev-tftest- (CR-5, T-TF-05)."
+  }
 }
 
 variable "repository" {
@@ -40,8 +45,3 @@ variable "repository" {
   default     = "Saher-Anwar/Sabeel-V2"
 }
 
-variable "vpc_cidr" {
-  description = "VPC CIDR of a dev stack: the staging layout at 10.42.0.0/20 (CR-3 §2.1)."
-  type        = string
-  default     = "10.42.0.0/20"
-}

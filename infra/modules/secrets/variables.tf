@@ -9,7 +9,7 @@ variable "name_prefix" {
   type        = string
 
   validation {
-    condition     = can(regex("^sabeel/(dev|staging|prod|tftest|ci)/([a-z]{2,12}/)?$", var.name_prefix))
+    condition     = can(regex("^sabeel/(dev|staging|prod|ci)/([a-z]{2,12}/)?$", var.name_prefix))
     error_message = "name_prefix must be sabeel/<env>/ or sabeel/dev/<name>/ and end with a slash."
   }
 }

@@ -1,7 +1,5 @@
-# A dev stack (CR-3 §2.1): the staging shape with smaller, disposable settings. M1 holds the data-free
-# foundation of 01 §10; later milestones add the database, queues, functions and the API.
-data "aws_caller_identity" "current" {}
-
+# A dev stack (CR-3 §2.1): the staging shape with smaller, disposable settings, in the account VPC (CR-5).
+# M1 holds the data-free foundation of 01 §10; later milestones add the database, queues, functions and the API.
 module "data_key" {
   source = "../../modules/kms_key"
 
@@ -19,18 +17,6 @@ module "data_key" {
   ]
 
   tags = { Component = "data", DataClass = "pii-minor" }
-}
-
-module "network" {
-  source = "../../modules/network"
-
-  name_prefix              = local.name_prefix
-  vpc_cidr                 = var.vpc_cidr
-  nat_type                 = "instance"
-  flow_log_retention_days  = 3
-  permissions_boundary_arn = local.boundary_arn
-
-  tags = { Component = "network", DataClass = "internal" }
 }
 
 module "secrets" {

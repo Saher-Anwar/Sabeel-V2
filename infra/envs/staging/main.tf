@@ -13,19 +13,6 @@ module "data_key" {
   tags = { Component = "data", DataClass = "pii-minor" }
 }
 
-module "network" {
-  source = "../../modules/network"
-
-  name_prefix              = local.name_prefix
-  vpc_cidr                 = var.vpc_cidr
-  nat_type                 = var.nat_type
-  nat_az                   = var.nat_az
-  flow_log_retention_days  = var.flow_log_retention_days
-  permissions_boundary_arn = local.boundary_arn
-
-  tags = { Component = "network", DataClass = "internal" }
-}
-
 module "secrets" {
   source = "../../modules/secrets"
 

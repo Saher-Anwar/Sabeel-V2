@@ -9,10 +9,11 @@ so the legacy account is never touched.
     uv run python -m scripts.tf_boundary_check --account legacy   # ci-apply-staging, ci-apply-prod
     uv run python -m scripts.tf_boundary_check --account dev      # ci-dev
 
-Exit code 0 when every case matches its expectation, every policy fits the 6,144-character limit and
-every resource ARN names its service. SimulateCustomPolicy and Access Analyzer ValidatePolicy both
-accept "arn:aws:*:...", but IAM CreatePolicy rejects it ("Resource vendor must be fully
-qualified"), so that last check is static.
+Exit code 0 when every case matches its expectation, every policy fits the 6,144-character limit
+(boundaries with room for the services M3 - M14 add, G-17) and every resource ARN names its
+service. SimulateCustomPolicy and Access Analyzer ValidatePolicy both accept "arn:aws:*:...",
+but IAM CreatePolicy rejects it ("Resource vendor must be fully qualified"), so that last check
+is static.
 """
 
 from __future__ import annotations
@@ -224,6 +225,56 @@ def cases(env: str, other: str, account: str) -> list[Case]:
             False,
             {"aws:RequestTag/Environment": env},
         ),
+        # The account network belongs to no environment (CR-5).
+        Case(
+            "new VPC",
+            "ec2:CreateVpc",
+            f"arn:aws:ec2:{REGION}:{a}:vpc/*",
+            False,
+            {"aws:RequestTag/Environment": env},
+        ),
+        Case(
+            "account VPC route",
+            "ec2:CreateRoute",
+            f"arn:aws:ec2:{REGION}:{a}:route-table/rtb-0account000000000",
+            False,
+            {"aws:ResourceTag/Environment": "shared"},
+        ),
+        Case(
+            "account NAT instance",
+            "ec2:TerminateInstances",
+            f"arn:aws:ec2:{REGION}:{a}:instance/i-0account000000000",
+            False,
+            {"aws:ResourceTag/Environment": "shared"},
+        ),
+        Case(
+            "subnet in the account VPC",
+            "ec2:CreateSubnet",
+            f"arn:aws:ec2:{REGION}:{a}:vpc/vpc-0account000000000",
+            False,
+            {"aws:ResourceTag/Environment": "shared", "aws:RequestTag/Environment": env},
+        ),
+        Case(
+            "other env subnet",
+            "ec2:ModifySubnetAttribute",
+            f"arn:aws:ec2:{REGION}:{a}:subnet/subnet-0other0000000000",
+            False,
+            {"aws:ResourceTag/Environment": other},
+        ),
+        Case(
+            "SG in a legacy VPC",
+            "ec2:CreateSecurityGroup",
+            f"arn:aws:ec2:{REGION}:{a}:vpc/vpc-0legacy00000000000",
+            False,
+            {"aws:RequestTag/Environment": env},
+        ),
+        Case(
+            "SG tagged for another env",
+            "ec2:CreateSecurityGroup",
+            f"arn:aws:ec2:{REGION}:{a}:security-group/*",
+            False,
+            {"aws:RequestTag/Environment": other},
+        ),
         # The CI roles, the boundary, the state bucket and the account guardrails.
         Case(
             "own trust policy",
@@ -361,23 +412,30 @@ def cases(env: str, other: str, account: str) -> list[Case]:
             {"iam:PermissionsBoundary": boundary},
         ),
         Case(
-            "own VPC",
-            "ec2:CreateVpc",
-            f"arn:aws:ec2:{REGION}:{a}:vpc/*",
+            "own SG in the account VPC",
+            "ec2:CreateSecurityGroup",
+            f"arn:aws:ec2:{REGION}:{a}:vpc/vpc-0account000000000",
+            True,
+            {"aws:ResourceTag/Environment": "shared", "aws:RequestTag/Environment": env},
+        ),
+        Case(
+            "own SG",
+            "ec2:CreateSecurityGroup",
+            f"arn:aws:ec2:{REGION}:{a}:security-group/*",
             True,
             {"aws:RequestTag/Environment": env},
         ),
         Case(
-            "own subnet in own VPC",
-            "ec2:CreateSubnet",
-            f"arn:aws:ec2:{REGION}:{a}:vpc/vpc-0own000000000000",
+            "own SG rule",
+            "ec2:AuthorizeSecurityGroupIngress",
+            f"arn:aws:ec2:{REGION}:{a}:security-group/sg-0aaaaaaaaaaaaaaaa",
             True,
             {"aws:ResourceTag/Environment": env},
         ),
         Case(
-            "own instance",
-            "ec2:TerminateInstances",
-            f"arn:aws:ec2:{REGION}:{a}:instance/i-0aaaaaaaaaaaaaaaa",
+            "ENI in own subnet",
+            "ec2:CreateNetworkInterface",
+            f"arn:aws:ec2:{REGION}:{a}:subnet/subnet-0own00000000000000",
             True,
             {"aws:ResourceTag/Environment": env},
         ),
@@ -431,6 +489,67 @@ def simulate(iam: Any, case: Case, identity: list[str], boundary: str | None) ->
 
 def minified_length(policy_json: str) -> int:
     return len(json.dumps(json.loads(policy_json), separators=(",", ":")))
+
+
+# Services M3 - M14 add to the boundaries (01 §7): by name, or by tag where ARNs hold only an ID.
+_LATER_NAMED = ("cloudwatch", "lambda", "rds", "scheduler", "ses", "sqs")
+_LATER_TAGGED = {
+    "acm": "acm:RequestCertificate",
+    "apigateway": "apigateway:POST",
+    "cognito-idp": "cognito-idp:CreateUserPool",
+}
+
+
+def _statement(policy: dict[str, Any], sid: str) -> dict[str, Any]:
+    found: dict[str, Any] = next(s for s in policy["Statement"] if s.get("Sid") == sid)
+    return found
+
+
+def _as_list(value: str | list[str]) -> list[str]:
+    return [value] if isinstance(value, str) else value
+
+
+def later_services_reserve(env: str, account: str, boundary_json: str, plan_json: str) -> int:
+    """Characters a boundary keeps free for the M3 - M14 services (G-17): allow-list entries,
+    tag statements, ENI and trace permissions, and the metadata reads ci-plan already has."""
+    boundary = json.loads(boundary_json)
+    named = _as_list(_statement(boundary, "OwnNamedResources")["Resource"])
+    names = [arn.removeprefix("arn:aws:s3:::") for arn in named if arn.startswith("arn:aws:s3:::")]
+    have = set(_as_list(_statement(boundary, "ReadMetadata")["Action"]))
+    reads = [
+        a
+        for a in _as_list(_statement(json.loads(plan_json), "ReadMetadata")["Action"])
+        if a not in have
+    ]
+
+    entries = [f"{svc}:*" for svc in (*_LATER_NAMED, *_LATER_TAGGED)] + reads
+    entries += [f"arn:aws:{svc}:*:{account}:*{n}" for svc in _LATER_NAMED for n in names]
+    statements = [
+        {
+            "Effect": "Allow",
+            "Action": sorted(_LATER_TAGGED.values()),
+            "Resource": "*",
+            "Condition": {"StringEquals": {"aws:RequestTag/Environment": env}},
+        },
+        {
+            "Effect": "Allow",
+            "Action": [
+                "ec2:AssignPrivateIpAddresses",
+                "ec2:CreateNetworkInterface",
+                "ec2:DeleteNetworkInterface",
+                "ec2:UnassignPrivateIpAddresses",
+            ],
+            "Resource": "arn:aws:ec2:*:*:network-interface/*",
+        },
+        {
+            "Effect": "Allow",
+            "Action": ["xray:PutTelemetryRecords", "xray:PutTraceSegments"],
+            "Resource": "*",
+        },
+    ]
+    return sum(len(json.dumps(e)) + 1 for e in entries) + sum(
+        len(json.dumps(st, separators=(",", ":"))) + 1 for st in statements
+    )
 
 
 _ARN_WITH_SERVICE = re.compile(r"^arn:aws:([a-z0-9-]+):([^:]*):[^:]*:(.*)$")
@@ -489,6 +608,7 @@ def main() -> int:
         for r in planned_resources(plan)
         if r["type"] == "aws_iam_policy" and r["name"] == "plan"
     )
+
     account = boto3.client("sts").get_caller_identity()["Account"]
     iam = boto3.client("iam")
 
@@ -499,9 +619,14 @@ def main() -> int:
         "ci-plan": plan_policy,
     }.items():
         size = minified_length(doc)
-        status = "ok" if size <= MANAGED_POLICY_LIMIT else "TOO LARGE"
+        env = name.removeprefix("boundary-")
+        reserve = later_services_reserve(env, account, doc, plan_policy) if env in policies else 0
+        status = "ok" if size + reserve <= MANAGED_POLICY_LIMIT else "TOO LARGE"
         failures += status != "ok"
-        print(f"size  {name:<18} {size:>5} / {MANAGED_POLICY_LIMIT}  {status}")
+        print(
+            f"size  {name:<18} {size:>5} + {reserve:>4} reserved (M3 - M14) / "
+            f"{MANAGED_POLICY_LIMIT}  {status}"
+        )
         for problem in invalid_resource_arns(doc):
             failures += 1
             print(f"FAIL  {name:<18} resource ARN that IAM rejects: {problem}")

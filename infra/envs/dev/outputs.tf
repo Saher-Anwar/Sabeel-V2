@@ -3,14 +3,19 @@ output "data_key_arn" {
   value       = module.data_key.key_arn
 }
 
+output "isolated_subnet_ids" {
+  description = "This environment's isolated subnets in the account VPC (RDS, CR-5)."
+  value       = sort(data.aws_subnets.isolated.ids)
+}
+
+output "private_subnet_ids" {
+  description = "This environment's private subnets in the account VPC (Lambda ENIs, CR-5)."
+  value       = sort(data.aws_subnets.private.ids)
+}
+
 output "name_prefix" {
   description = "Name prefix of every resource in this stack."
   value       = local.name_prefix
-}
-
-output "nat_public_ip" {
-  description = "Egress address of the stack (its NAT's Elastic IP)."
-  value       = module.network.nat_public_ip
 }
 
 output "secret_names" {
@@ -24,6 +29,6 @@ output "topic_arns" {
 }
 
 output "vpc_id" {
-  description = "ID of the stack's VPC."
-  value       = module.network.vpc_id
+  description = "ID of the account's VPC (CR-5)."
+  value       = data.aws_vpc.account.id
 }

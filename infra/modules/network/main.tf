@@ -2,7 +2,7 @@ data "aws_caller_identity" "current" {}
 
 data "aws_region" "current" {}
 
-# --- VPC ----------------------------------------------------------------------------------------
+# --- VPC: one per account, applied by the bootstrap (CR-5) ---------------------------------------
 
 resource "aws_vpc" "main" {
   cidr_block           = var.vpc_cidr
@@ -27,37 +27,38 @@ resource "aws_internet_gateway" "main" {
   tags = merge(var.tags, { Name = "${var.name_prefix}igw" })
 }
 
-# --- Subnets (01 §3: public, private, isolated in two AZs) ---------------------------------------
+# --- Subnets (01 §3): shared public tier; private and isolated per environment ------------------
 
 resource "aws_subnet" "public" {
-  for_each = local.zones
+  for_each = local.public
 
   vpc_id                  = aws_vpc.main.id
   availability_zone       = each.value.az
-  cidr_block              = each.value.public
+  cidr_block              = each.value.cidr
   map_public_ip_on_launch = false # the NAT uses its own Elastic IP
 
   tags = merge(var.tags, { Name = "${var.name_prefix}public-${each.key}", Tier = "public" })
 }
 
+# Tagged with their environment: its CI role may place ENIs there, never in another's (01 §8.1).
 resource "aws_subnet" "private" {
-  for_each = local.zones
+  for_each = local.tiers
 
   vpc_id            = aws_vpc.main.id
   availability_zone = each.value.az
   cidr_block        = each.value.private
 
-  tags = merge(var.tags, { Name = "${var.name_prefix}private-${each.key}", Tier = "private" })
+  tags = merge(var.tags, { Name = "${var.name_prefix}${each.value.env}-private-${each.value.zone}", Tier = "private", Environment = each.value.env })
 }
 
 resource "aws_subnet" "isolated" {
-  for_each = local.zones
+  for_each = local.tiers
 
   vpc_id            = aws_vpc.main.id
   availability_zone = each.value.az
   cidr_block        = each.value.isolated
 
-  tags = merge(var.tags, { Name = "${var.name_prefix}isolated-${each.key}", Tier = "isolated" })
+  tags = merge(var.tags, { Name = "${var.name_prefix}${each.value.env}-isolated-${each.value.zone}", Tier = "isolated", Environment = each.value.env })
 }
 
 # --- Route tables (01 §3: public -> IGW; private -> NAT + S3 endpoint; isolated -> local only) ---
@@ -81,37 +82,41 @@ resource "aws_route_table_association" "public" {
   route_table_id = aws_route_table.public.id
 }
 
-# One private route table for both AZs: both send 0.0.0.0/0 to the single NAT (01 A-8).
+# One private route table per environment, both AZs to the single NAT (01 A-8).
 resource "aws_route_table" "private" {
+  for_each = local.env_blocks
+
   vpc_id = aws_vpc.main.id
 
-  tags = merge(var.tags, { Name = "${var.name_prefix}private" })
+  tags = merge(var.tags, { Name = "${var.name_prefix}${each.key}-private" })
 }
 
 resource "aws_route_table_association" "private" {
-  for_each = aws_subnet.private
+  for_each = local.tiers
 
-  subnet_id      = each.value.id
-  route_table_id = aws_route_table.private.id
+  subnet_id      = aws_subnet.private[each.key].id
+  route_table_id = aws_route_table.private[each.value.env].id
 }
 
 # route = [] makes Terraform remove any route added by hand: the isolated tier has `local` only.
 resource "aws_route_table" "isolated" {
+  for_each = local.env_blocks
+
   vpc_id = aws_vpc.main.id
   route  = []
 
-  tags = merge(var.tags, { Name = "${var.name_prefix}isolated" })
+  tags = merge(var.tags, { Name = "${var.name_prefix}${each.key}-isolated" })
 }
 
 resource "aws_route_table_association" "isolated" {
-  for_each = aws_subnet.isolated
+  for_each = local.tiers
 
-  subnet_id      = each.value.id
-  route_table_id = aws_route_table.isolated.id
+  subnet_id      = aws_subnet.isolated[each.key].id
+  route_table_id = aws_route_table.isolated[each.value.env].id
 }
 
-# --- NAT (01 A-8): one, in var.nat_az. The Elastic IP is its own resource, so a NAT-AZ switch keeps
-# the address that Stripe key access policies allow (01 §9, 07 T-TF-03).
+# --- NAT (01 A-8): one per account, in var.nat_az. The Elastic IP is its own resource, so a NAT-AZ
+# switch keeps the address that Stripe key access policies allow (01 §9, 07 T-TF-03).
 resource "aws_eip" "nat" {
   #checkov:skip=CKV2_AWS_19:The EIP is attached to the NAT gateway (allocation_id) or the NAT instance (aws_eip_association), which this check does not follow.
   domain = "vpc"
@@ -130,8 +135,7 @@ resource "aws_nat_gateway" "main" {
   tags = merge(var.tags, { Name = "${var.name_prefix}nat-${var.nat_az}" })
 }
 
-# Latest Amazon Linux 2023 arm64 (standard, not minimal). ec2:DescribeImages is a metadata read every CI
-# role already has; the SSM public parameter would need its own grant.
+# Latest Amazon Linux 2023 arm64 (standard, not minimal).
 data "aws_ami" "nat" {
   count = var.nat_type == "instance" ? 1 : 0
 
@@ -185,7 +189,7 @@ resource "aws_vpc_security_group_egress_rule" "nat_https" {
 
 resource "aws_instance" "nat" {
   #checkov:skip=CKV2_AWS_41:The NAT instance calls no AWS API, so it has no instance profile (least privilege).
-  #checkov:skip=CKV_AWS_126:No detailed monitoring on the staging/dev NAT instance: cost (08 §1); prod uses a NAT gateway.
+  #checkov:skip=CKV_AWS_126:No detailed monitoring on the dev account's NAT instance: cost (08 §1); the legacy account uses a NAT gateway.
   count = var.nat_type == "instance" ? 1 : 0
 
   ami                    = data.aws_ami.nat[0].id
@@ -244,38 +248,33 @@ resource "aws_eip_association" "nat" {
   instance_id   = aws_instance.nat[0].id
 }
 
-resource "aws_route" "private_via_nat_gateway" {
-  count = var.nat_type == "gateway" ? 1 : 0
+resource "aws_route" "private_via_nat" {
+  for_each = aws_route_table.private
 
-  route_table_id         = aws_route_table.private.id
+  route_table_id         = each.value.id
   destination_cidr_block = "0.0.0.0/0"
-  nat_gateway_id         = aws_nat_gateway.main[0].id
+  nat_gateway_id         = var.nat_type == "gateway" ? aws_nat_gateway.main[0].id : null
+  network_interface_id   = var.nat_type == "instance" ? aws_instance.nat[0].primary_network_interface_id : null
 }
 
-resource "aws_route" "private_via_nat_instance" {
-  count = var.nat_type == "instance" ? 1 : 0
-
-  route_table_id         = aws_route_table.private.id
-  destination_cidr_block = "0.0.0.0/0"
-  network_interface_id   = aws_instance.nat[0].primary_network_interface_id
-}
-
-# --- S3 gateway endpoint (free; private route table only, 01 §3) --------------------------------
+# --- S3 gateway endpoint (free; private route tables only, 01 §3) -------------------------------
 
 resource "aws_vpc_endpoint" "s3" {
   vpc_id            = aws_vpc.main.id
   service_name      = "com.amazonaws.${data.aws_region.current.region}.s3"
   vpc_endpoint_type = "Gateway"
-  route_table_ids   = [aws_route_table.private.id]
+  route_table_ids   = [for rt in aws_route_table.private : rt.id]
 
   tags = merge(var.tags, { Name = "${var.name_prefix}s3" })
 }
 
-# --- NACLs (01 §3): default on public and private; isolated allows only the VPC CIDR ------------
+# --- NACLs (01 §3): default on public and private; each isolated tier allows only its env's /20 --
 
 resource "aws_network_acl" "isolated" {
+  for_each = local.env_blocks
+
   vpc_id     = aws_vpc.main.id
-  subnet_ids = [for s in aws_subnet.isolated : s.id]
+  subnet_ids = [for k, t in local.tiers : aws_subnet.isolated[k].id if t.env == each.key]
 
   ingress {
     rule_no    = 100
@@ -283,7 +282,7 @@ resource "aws_network_acl" "isolated" {
     protocol   = "-1"
     from_port  = 0
     to_port    = 0
-    cidr_block = var.vpc_cidr
+    cidr_block = each.value
   }
 
   egress {
@@ -292,17 +291,17 @@ resource "aws_network_acl" "isolated" {
     protocol   = "-1"
     from_port  = 0
     to_port    = 0
-    cidr_block = var.vpc_cidr
+    cidr_block = each.value
   }
 
-  tags = merge(var.tags, { Name = "${var.name_prefix}isolated" })
+  tags = merge(var.tags, { Name = "${var.name_prefix}${each.key}-isolated" })
 }
 
 # --- Flow logs, REJECT only (01 A-17) -----------------------------------------------------------
 
 resource "aws_cloudwatch_log_group" "flow_logs" {
   #checkov:skip=CKV_AWS_158:Log groups use the service-owned key, not a CMK (01 A-10).
-  #checkov:skip=CKV_AWS_338:Retention is 30 days by design to bound PII retention (01 A-17); 3 days in dev stacks (CR-3).
+  #checkov:skip=CKV_AWS_338:Retention is at most 30 days by design to bound PII retention (01 A-17).
   name              = "${var.name_prefix}vpc-flow-logs"
   retention_in_days = var.flow_log_retention_days
 
@@ -333,9 +332,8 @@ data "aws_iam_policy_document" "flow_logs_trust" {
 }
 
 resource "aws_iam_role" "flow_logs" {
-  name                 = "${var.name_prefix}vpc-flow-logs"
-  assume_role_policy   = data.aws_iam_policy_document.flow_logs_trust.json
-  permissions_boundary = var.permissions_boundary_arn
+  name               = "${var.name_prefix}vpc-flow-logs"
+  assume_role_policy = data.aws_iam_policy_document.flow_logs_trust.json
 
   tags = var.tags
 }

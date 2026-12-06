@@ -13,6 +13,16 @@ output "guard_policy_json" {
   value       = data.aws_iam_policy_document.guard.json
 }
 
+output "nat_public_ip" {
+  description = "The account's egress address (the NAT's Elastic IP; Stripe key access policies, 00 OQ-6)."
+  value       = module.network.nat_public_ip
+}
+
+output "network" {
+  description = "Per environment: its /20, private and isolated subnet IDs (CR-5)."
+  value       = module.network.environments
+}
+
 output "oidc_provider_arn" {
   description = "ARN of the GitHub OIDC provider."
   value       = aws_iam_openid_connect_provider.github.arn
@@ -21,6 +31,11 @@ output "oidc_provider_arn" {
 output "plan_role_arn" {
   description = "ARN of sabeel-ci-plan, for the GitHub variables of the workflows."
   value       = aws_iam_role.plan.arn
+}
+
+output "vpc_id" {
+  description = "ID of the account's VPC (CR-5)."
+  value       = module.network.vpc_id
 }
 
 output "state_bucket_name" {

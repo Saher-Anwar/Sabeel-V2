@@ -8,14 +8,19 @@ output "data_key_arn" {
   value       = module.data_key.key_arn
 }
 
+output "isolated_subnet_ids" {
+  description = "This environment's isolated subnets in the account VPC (RDS, CR-5)."
+  value       = sort(data.aws_subnets.isolated.ids)
+}
+
+output "private_subnet_ids" {
+  description = "This environment's private subnets in the account VPC (Lambda ENIs, CR-5)."
+  value       = sort(data.aws_subnets.private.ids)
+}
+
 output "name_prefix" {
   description = "Name prefix of every resource in this environment."
   value       = local.name_prefix
-}
-
-output "nat_public_ip" {
-  description = "Egress address of the environment (the NAT's Elastic IP; Stripe key access policies, 00 OQ-6)."
-  value       = module.network.nat_public_ip
 }
 
 output "secret_names" {
@@ -34,6 +39,6 @@ output "trail_arn" {
 }
 
 output "vpc_id" {
-  description = "ID of the environment's VPC."
-  value       = module.network.vpc_id
+  description = "ID of the account's VPC (CR-5)."
+  value       = data.aws_vpc.account.id
 }

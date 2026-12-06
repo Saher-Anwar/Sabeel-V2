@@ -9,8 +9,18 @@ variable "availability_zones" {
   }
 }
 
+variable "environments" {
+  description = "Environments with their own private and isolated subnets in this account's VPC (CR-5): dev, staging, prod."
+  type        = list(string)
+
+  validation {
+    condition     = length(var.environments) > 0 && alltrue([for e in var.environments : contains(["dev", "staging", "prod"], e)])
+    error_message = "environments must be a non-empty list of dev, staging and prod."
+  }
+}
+
 variable "flow_log_retention_days" {
-  description = "Retention of the REJECT flow logs: 30 days in staging and prod (01 A-17), 3 in dev stacks (CR-3 §2.1)."
+  description = "Retention of the REJECT flow logs, at most 30 days (01 A-17)."
   type        = number
   default     = 30
 
@@ -21,12 +31,12 @@ variable "flow_log_retention_days" {
 }
 
 variable "name_prefix" {
-  description = "Resource name prefix, e.g. sabeel-prod- or sabeel-dev-alice- (00 Canonical names)."
+  description = "Resource name prefix of the account-level network: sabeel-account- (CR-5)."
   type        = string
 
   validation {
-    condition     = can(regex("^sabeel-(dev|staging|prod|tftest)-([a-z]{2,12}-)?$", var.name_prefix))
-    error_message = "name_prefix must be sabeel-<env>- or sabeel-dev-<name>-."
+    condition     = var.name_prefix == "sabeel-account-"
+    error_message = "name_prefix must be sabeel-account-: the network belongs to the account, not to one environment (CR-5)."
   }
 }
 
@@ -53,19 +63,13 @@ variable "nat_instance_type" {
 }
 
 variable "nat_type" {
-  description = "gateway (prod) or instance (staging and dev: t4g.nano NAT instance), 01 A-8."
+  description = "gateway (the legacy account, where prod runs) or instance (the dev account: t4g.nano NAT instance), 01 A-8, CR-5."
   type        = string
 
   validation {
     condition     = contains(["gateway", "instance"], var.nat_type)
     error_message = "nat_type must be gateway or instance."
   }
-}
-
-variable "permissions_boundary_arn" {
-  description = "Permissions boundary for the roles this module creates (the flow-log role); every role made by a CI apply role must carry it (01 §8.1)."
-  type        = string
-  default     = null
 }
 
 variable "tags" {
@@ -75,11 +79,11 @@ variable "tags" {
 }
 
 variable "vpc_cidr" {
-  description = "VPC CIDR, a /20: 10.40.0.0/20 prod, 10.41.0.0/20 staging, 10.42.0.0/20 dev (01 §3, CR-3)."
+  description = "VPC CIDR, a /16: 10.40.0.0/16 in both accounts (CR-5). Each environment gets a fixed /20 of it."
   type        = string
 
   validation {
-    condition     = can(cidrhost(var.vpc_cidr, 0)) && endswith(var.vpc_cidr, "/20")
-    error_message = "vpc_cidr must be a valid /20."
+    condition     = can(cidrhost(var.vpc_cidr, 0)) && endswith(var.vpc_cidr, "/16")
+    error_message = "vpc_cidr must be a valid /16."
   }
 }

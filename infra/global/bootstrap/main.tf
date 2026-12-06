@@ -148,10 +148,17 @@ data "aws_iam_policy_document" "boundary" {
     }
   }
 
+  # Security groups go into the account's VPC, which belongs to no environment (CR-5).
   statement {
-    sid       = "PublicImages"
-    actions   = ["ec2:RunInstances"]
-    resources = ["arn:aws:ec2:*::image/*"]
+    sid       = "SgInAccountVpc"
+    actions   = ["ec2:CreateSecurityGroup"]
+    resources = ["arn:aws:ec2:*:*:vpc/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/Environment"
+      values   = ["shared"]
+    }
   }
 
   statement {
@@ -160,10 +167,11 @@ data "aws_iam_policy_document" "boundary" {
     resources = [local.state_bucket_arn, "${local.state_bucket_arn}/${each.value.state_prefix}*"]
   }
 
+  # CreateSecurityGroup is exempt for the shared VPC; SgInAccountVpc is its only allow there.
   statement {
     sid           = "DenyOtherEnvTags"
     effect        = "Deny"
-    actions       = ["*"]
+    not_actions   = ["ec2:CreateSecurityGroup"]
     not_resources = [local.state_bucket_arn, "${local.state_bucket_arn}/*"]
 
     condition {
@@ -442,6 +450,20 @@ resource "aws_budgets_budget" "dev_account" {
       subscriber_email_addresses = var.budget_alert_emails
     }
   }
+}
+
+# --- The account's one VPC (CR-5): every environment's subnets, one NAT; CI roles build none ------
+
+module "network" {
+  source = "../../modules/network"
+
+  name_prefix  = "sabeel-account-"
+  vpc_cidr     = "10.40.0.0/16"
+  environments = local.deploy_envs
+  nat_type     = var.environment == "dev" ? "instance" : "gateway" # prod's NAT gateway in the legacy account (01 A-8)
+  nat_az       = var.nat_az
+
+  tags = { Component = "network", DataClass = "internal" }
 }
 
 # The dev account's one trail (01 A-12), outside the sabeel-dev- names that ci-dev may change. The

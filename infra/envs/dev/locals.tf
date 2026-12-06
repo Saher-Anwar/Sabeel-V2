@@ -1,11 +1,6 @@
 locals {
-  account_id    = data.aws_caller_identity.current.account_id
   name_prefix   = "sabeel-dev-${var.name}-"
   secret_prefix = "sabeel/dev/${var.name}/"
-
-  # Every role a deploy role creates carries the environment boundary (01 §8.1); local applies set it too,
-  # so the stack stays manageable by ci-dev.
-  boundary_arn = "arn:aws:iam::${local.account_id}:policy/sabeel-boundary-${var.environment}"
 
   # Secrets of 01 §8.2 / ADR-14, created empty. Readers are the Lambda roles, which arrive in M3; until
   # then nobody may read them.
