@@ -17,8 +17,8 @@ from tests.conftest import ROLE_PASSWORD, Database, PostgresServer, create_migra
 def fresh(postgres_server: PostgresServer) -> Iterator[Database]:
     """A database migrated from empty in this test, not cloned from the template."""
     name = f"m_{uuid.uuid4().hex}"
-    create_migrated_database(postgres_server, name)
     try:
+        create_migrated_database(postgres_server, name)
         yield Database(server=postgres_server, name=name, dsn=postgres_server.dsn(name))
     finally:
         with psycopg.connect(postgres_server.dsn("postgres"), autocommit=True) as admin:

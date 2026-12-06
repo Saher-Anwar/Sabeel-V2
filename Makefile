@@ -54,8 +54,8 @@ coverage: ## coverage gates per package (07 §5)
 	$(RUN) coverage report --include='app/entrypoints/auth_triggers.py' --fail-under=100
 	$(RUN) coverage report --fail-under=92
 
-# Until scripts/seed_local.py seeds anything, the previous release's seed step is skipped.
-SEED ?= --no-seed
+# SEED=--seed adds the previous release's seed data once scripts/seed_local.py seeds anything.
+SEED ?=
 expand-contract: ## T-MIG-05: PREVIOUS=<git ref>'s integration tests on this release's schema (needs Docker)
 	$(RUN) python -m scripts.expand_contract --previous "$(PREVIOUS)" $(SEED)
 
@@ -87,7 +87,7 @@ build: ## stage 4: the Lambda zip in the arm64 container, with its sha256 (dist/
 LOCAL_ADMIN_DSN := host=postgres user=sabeel password=sabeel dbname=sabeel
 up: ## start the local stack: postgres, roles + migrations, api, worker (COMPOSE_PROFILES=stripe-cli,aws adds the optional services)
 	docker compose up -d --build --wait postgres
-	docker compose run --rm --no-deps -e DB_ADMIN_DSN="$(LOCAL_ADMIN_DSN)" api python -m scripts.db_setup
+	docker compose run --rm --no-deps --build -e DB_ADMIN_DSN="$(LOCAL_ADMIN_DSN)" api python -m scripts.db_setup
 	docker compose up -d --build --wait
 
 down: ## stop the local stack and delete its volumes

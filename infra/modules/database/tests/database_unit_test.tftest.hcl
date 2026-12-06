@@ -128,8 +128,14 @@ run "tls_is_forced_and_logs_hold_no_values" {
       anytrue([for p in aws_db_parameter_group.main.parameter : p.name == "log_parameter_max_length" && p.value == "0"]),
       anytrue([for p in aws_db_parameter_group.main.parameter : p.name == "log_parameter_max_length_on_error" && p.value == "0"]),
       anytrue([for p in aws_db_parameter_group.main.parameter : p.name == "log_statement" && p.value == "ddl"]),
+      anytrue([for p in aws_db_parameter_group.main.parameter : p.name == "log_error_verbosity" && p.value == "terse"]),
     ])
-    error_message = "Logs never hold bind values or DML statements (04 §2.2)."
+    error_message = "Logs never hold bind values, DML statements or error details with row values (04 §2.2)."
+  }
+
+  assert {
+    condition     = anytrue([for p in aws_db_parameter_group.main.parameter : p.name == "log_connections" && p.value == "receipt,authentication,authorization"])
+    error_message = "log_connections is a list on PostgreSQL 18: receipt,authentication,authorization."
   }
 
   assert {

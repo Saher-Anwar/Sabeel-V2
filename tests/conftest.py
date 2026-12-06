@@ -177,10 +177,10 @@ def database(postgres_server: PostgresServer, template_database: str) -> Iterato
     name = f"t_{uuid.uuid4().hex}"
     with psycopg.connect(postgres_server.dsn("postgres"), autocommit=True) as admin:
         admin.execute(f'CREATE DATABASE "{name}" TEMPLATE "{template_database}"')
-    with psycopg.connect(postgres_server.dsn(name), autocommit=True) as admin:
-        for statement in database_sql(name):  # database ACLs are not copied from a template
-            admin.execute(statement)
     try:
+        with psycopg.connect(postgres_server.dsn(name), autocommit=True) as admin:
+            for statement in database_sql(name):  # database ACLs are not copied from a template
+                admin.execute(statement)
         yield Database(server=postgres_server, name=name, dsn=postgres_server.dsn(name))
     finally:
         with psycopg.connect(postgres_server.dsn("postgres"), autocommit=True) as admin:

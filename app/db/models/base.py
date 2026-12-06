@@ -24,8 +24,14 @@ NAMING_CONVENTION = {
 }
 
 
+# Server-set values (the trigger's ``updated_at``, defaults) come back with RETURNING, so a row
+# stays readable after its Unit of Work closes (``expire_on_commit=False``).
+EAGER_DEFAULTS: dict[str, Any] = {"eager_defaults": True}
+
+
 class Base(DeclarativeBase):
     metadata = MetaData(schema=SCHEMA, naming_convention=NAMING_CONVENTION)
+    __mapper_args__ = EAGER_DEFAULTS
 
 
 def enum_type_name(enum: type[StrEnum]) -> str:
@@ -74,4 +80,4 @@ def _next_version(current: int | None) -> int:
 
 def versioned(column: Mapped[int]) -> dict[str, Any]:
     """``__mapper_args__`` for the optimistic lock: a stale UPDATE raises (05 §6, 02 C-9a)."""
-    return {"version_id_col": column, "version_id_generator": _next_version}
+    return {**EAGER_DEFAULTS, "version_id_col": column, "version_id_generator": _next_version}

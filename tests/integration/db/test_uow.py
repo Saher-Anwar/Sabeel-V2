@@ -12,7 +12,7 @@ import psycopg
 import pytest
 from app.db.engine import POOL_TIMEOUT_SECONDS, DbTarget, build_engine
 from app.db.session import session_factory
-from app.db.uow import NestedTransactionError, Transaction, UnitOfWork
+from app.db.uow import CommitInReadError, NestedTransactionError, Transaction, UnitOfWork
 from app.domain.transaction import WriteInTransaction, ensure_no_open_transaction, transaction_open
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import DBAPIError, InternalError, OperationalError
@@ -124,6 +124,13 @@ def test_read_transaction_refuses_writes(uow: UnitOfWork) -> None:
     with pytest.raises(InternalError, match="read-only"), uow.read() as tx:
         tx.session.execute(text("INSERT INTO public.scratch VALUES (1, 'a')"))
     assert count(uow) == 0
+
+
+def test_a_commit_inside_a_read_transaction_is_refused(uow: UnitOfWork) -> None:
+    """After a commit the session would autobegin a writable transaction."""
+    with pytest.raises(CommitInReadError), uow.read() as tx:
+        tx.session.commit()
+    assert transaction_open() is False
 
 
 def test_read_transaction_never_commits(uow: UnitOfWork) -> None:

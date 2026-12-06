@@ -27,10 +27,16 @@ def heads() -> tuple[str, ...]:
 
 
 def current_revision(connection: Connection) -> str | None:
-    """The applied revision. ``app_migrator`` reads it as ``app_owner``, like every migration."""
-    connection.execute(text(f"SET LOCAL ROLE {OWNER}"))
+    """The applied revision. ``app_migrator`` reads it as ``app_owner`` and gets its role back."""
+    caller = connection.execute(text("SELECT current_user")).scalar_one()
+    if caller != OWNER:
+        connection.execute(text(f"SET LOCAL ROLE {OWNER}"))
     context = MigrationContext.configure(connection, opts={"version_table_schema": SCHEMA})
-    return context.get_current_revision()
+    revision = context.get_current_revision()
+    if caller != OWNER:
+        quoted = connection.dialect.identifier_preparer.quote(caller)
+        connection.execute(text(f"SET LOCAL ROLE {quoted}"))
+    return revision
 
 
 def upgrade_to_head(connection: Connection) -> str | None:

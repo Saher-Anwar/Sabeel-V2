@@ -19,8 +19,13 @@ resource "aws_db_parameter_group" "main" {
     value = "1"
   }
 
-  # Logs keep no statement text with values or bind values, which may hold PII (04 §2.2): errors,
-  # slow-query durations (for the 05 index review), connections and DDL only.
+  # Logs hold no values, which may be PII (04 §2.2): no bind values, no DML text, and terse errors
+  # (no DETAIL such as "Key (email)=(…) already exists"). Slow-query durations serve the 05 index review.
+  parameter {
+    name  = "log_error_verbosity"
+    value = "terse"
+  }
+
   parameter {
     name  = "log_min_duration_statement"
     value = "1000"
@@ -43,7 +48,7 @@ resource "aws_db_parameter_group" "main" {
 
   parameter {
     name  = "log_connections"
-    value = "1"
+    value = "receipt,authentication,authorization" # a list on PostgreSQL 18; the old "on"
   }
 
   parameter {

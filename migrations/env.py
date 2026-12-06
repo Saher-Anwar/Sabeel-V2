@@ -41,9 +41,9 @@ if given is not None:
     run(given)
 else:
     from app.bootstrap import database_engine
-    from app.settings import Settings
+    from app.settings import get_settings
 
-    engine = database_engine(Settings())
+    engine = database_engine(get_settings())  # the ADR-14 and unknown-setting checks too
     try:
         with engine.connect() as connection:
             run(connection)

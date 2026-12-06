@@ -1,7 +1,7 @@
 """Unit of Work: one service method, one transaction (06 §2.2, B-4).
 
 * ``transaction()`` commits when the block exits normally and rolls back on any exception.
-* ``read()`` is a read-only transaction that is never committed.
+* ``read()`` is a read-only transaction that is never committed; a commit inside it raises.
 * ``run(work)`` is ``transaction()`` with one retry on a serialization failure or a deadlock (05 §6:
   SQLSTATE 40001, 40P01). A lock timeout (55P03) is not retried. ``work`` may run twice, so it must
   not have effects outside the database.
@@ -14,7 +14,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -28,6 +28,17 @@ class NestedTransactionError(RuntimeError):
 
     def __init__(self) -> None:
         super().__init__("one transaction per service call: a nested transaction is not allowed")
+
+
+class CommitInReadError(RuntimeError):
+    """``commit()`` inside ``read()``: the next statement would run in a writable transaction."""
+
+    def __init__(self) -> None:
+        super().__init__("read() is read-only: it is never committed")
+
+
+def _refuse_commit(session: Session) -> None:
+    raise CommitInReadError
 
 
 @dataclass(frozen=True)
@@ -64,6 +75,7 @@ class UnitOfWork:
         if transaction_open():
             raise NestedTransactionError
         with mark_transaction_open(), self._sessions() as session:
+            event.listen(session, "before_commit", _refuse_commit)
             try:
                 session.execute(text("SET TRANSACTION READ ONLY"))
                 yield Transaction(session)

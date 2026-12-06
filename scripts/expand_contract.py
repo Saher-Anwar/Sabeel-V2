@@ -9,8 +9,8 @@
 4. Run the previous release's integration tests on clones of ``template`` (tests/conftest.py,
    T-MIG-05 mode). The tests expect an empty database, so they do not use ``seeded``.
 
-The previous release needs ``scripts/db_setup.py`` (M2 and later). ``--no-seed`` skips step 2's
-seed while ``scripts/seed_local.py`` is a placeholder.
+The previous release needs ``scripts/db_setup.py`` (M2 and later). ``--seed`` adds step 2's seed
+(``scripts/seed_local.py --dsn``); it is opt-in while seed_local is a placeholder.
 """
 
 import argparse
@@ -79,13 +79,13 @@ def run(previous: str, *, seed: bool, pytest_args: list[str]) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--previous", required=True, help="git ref of the previous release")
-    parser.add_argument("--no-seed", action="store_true", help="skip the previous release's seed")
+    parser.add_argument("--seed", action="store_true", help="seed with the previous release")
     parser.add_argument("pytest_args", nargs="*", help="extra pytest arguments, after --")
     args = parser.parse_args(argv)
     if args.previous.startswith("-"):
         parser.error("--previous takes a git ref")
     try:
-        run(args.previous, seed=not args.no_seed, pytest_args=args.pytest_args)
+        run(args.previous, seed=args.seed, pytest_args=args.pytest_args)
     except subprocess.CalledProcessError as error:
         sys.stderr.write(f"expand_contract: T-MIG-05 failed: {error}\n")
         return 1

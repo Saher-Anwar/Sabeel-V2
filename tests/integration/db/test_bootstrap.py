@@ -40,8 +40,8 @@ def empty_database(postgres_server: PostgresServer) -> Iterator[str]:
     """A database with roles and schema but no migration, as CI finds it before the first run."""
     name = f"e_{uuid.uuid4().hex}"
     admin = postgres_server.dsn("postgres")
-    db_setup.prepare(admin, name, ROLE_PASSWORD)
     try:
+        db_setup.prepare(admin, name, ROLE_PASSWORD)
         yield name
     finally:
         with psycopg.connect(admin, autocommit=True) as conn:
@@ -106,12 +106,17 @@ def test_db_setup_prepares_and_migrates_a_new_database(
 
 @pytest.mark.parametrize(
     ("environment", "args"),
-    [("prod", ["--admin-dsn", "x", "--password", "y"]), ("local", ["--admin-dsn", "x"])],
+    [
+        ("prod", ["--admin-dsn", "x", "--password", "y"]),
+        (None, ["--admin-dsn", "x", "--password", "y"]),  # unset is not "local"
+        ("local", ["--admin-dsn", "x"]),
+    ],
 )
-def test_db_setup_refuses_deployed_environments_and_missing_inputs(
-    environ: SetEnv, environment: str, args: list[str]
+def test_db_setup_refuses_deployed_or_unset_environments_and_missing_inputs(
+    environ: SetEnv, environment: str | None, args: list[str]
 ) -> None:
-    environ(SABEEL_ENVIRONMENT=environment)
+    if environment is not None:
+        environ(SABEEL_ENVIRONMENT=environment)
     assert db_setup.main(args) == 2
 
 
@@ -124,5 +129,6 @@ def test_current_revision_of_an_unmigrated_database_is_none(
     try:
         with engine.begin() as connection:
             assert current_revision(connection) is None
+            assert connection.execute(text("SELECT current_user")).scalar_one() == MIGRATOR
     finally:
         engine.dispose()

@@ -58,9 +58,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--password", default=os.environ.get("SABEEL_DB_PASSWORD"))
     parser.add_argument("--no-migrate", action="store_true", help="roles and schema only")
     args = parser.parse_args(argv)
-    environment = os.environ.get("SABEEL_ENVIRONMENT", "local")
+    environment = os.environ.get("SABEEL_ENVIRONMENT")  # no default: never assume local
     if environment not in ALLOWED_ENVIRONMENTS:
-        sys.stderr.write(f"db_setup: only for local and ci, not {environment!r}\n")
+        sys.stderr.write(f"db_setup: set SABEEL_ENVIRONMENT to local or ci, not {environment!r}\n")
         return 2
     if not args.admin_dsn or not args.password:
         sys.stderr.write("db_setup: --admin-dsn and --password (or their env vars) are required\n")

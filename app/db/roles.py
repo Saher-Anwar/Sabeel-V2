@@ -61,7 +61,8 @@ def cluster_sql(password: str | None = None) -> list[str]:
 
 
 def database_sql(database: str) -> list[str]:
-    """Connect and temp rights on one database, and schema ``app`` owned by ``app_owner``."""
+    """CONNECT (and nothing else, not even TEMP) on one database, and schema ``app`` owned by
+    ``app_owner`` with USAGE for the login roles."""
     if not _IDENTIFIER.match(database):
         raise ValueError(f"not a plain database name: {database!r}")
     roles = ", ".join(LOGIN_ROLES)

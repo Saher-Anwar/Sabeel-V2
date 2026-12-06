@@ -9,9 +9,9 @@ so a stale writer changes 0 rows instead of overwriting (T-SM-04). The service t
 import uuid
 from collections.abc import Collection, Mapping
 from enum import StrEnum
-from typing import Any
+from typing import Any, cast
 
-from sqlalchemy import Table, update
+from sqlalchemy import CursorResult, Table, update
 from sqlalchemy.orm import Session
 
 from app.db.models.base import Base
@@ -28,15 +28,21 @@ def transition(
 ) -> bool:
     """Move one row from ``expected`` to ``new``; ``False`` when it was not in ``expected``.
 
-    Core SQL, so a row already loaded in ``session`` is not refreshed: re-read it if needed.
+    An ORM-enabled UPDATE: pending changes are flushed first, and a copy of the row already loaded
+    in ``session`` gets the new status and version. ``version`` moves only where the table has one.
     """
     table = model.__table__
     if not isinstance(table, Table):
         raise TypeError(f"{model.__name__} is not mapped to one table")
     allowed = [expected] if isinstance(expected, StrEnum) else list(expected)
+    changes: dict[str, Any] = {"status": new, **(values or {})}
+    if "version" in table.c:
+        changes["version"] = table.c.version + 1
     statement = (
-        update(table)
+        update(model)
         .where(table.c.id == row_id, table.c.status.in_(allowed))
-        .values(status=new, version=table.c.version + 1, **(values or {}))
+        .values(changes)
+        .execution_options(synchronize_session="fetch")
     )
-    return session.connection().execute(statement).rowcount == 1
+    result = cast(CursorResult[Any], session.execute(statement))
+    return result.rowcount == 1
