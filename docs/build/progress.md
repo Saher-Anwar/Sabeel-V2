@@ -11,7 +11,7 @@ Status values: `not started` · `in progress` · `blocked` · `done`.
 | CR-3 Environments & gap fixes | in progress (owner review) | `docs/cr-3-environments` | 2026-12-05: [CR-3](../proposed/cr-3-environments.md) records owner answers P3-1 – P3-7 (dev stacks, CI-only staging/prod, 4 sandbox accounts, new repo, OQ-6) and fixes G-1, G-3 – G-9, G-11, G-13 across 00, 01, 06, 07, 08, 09, CLAUDE.md, the guard hook and the backlog. Then P3-8 – P3-11: G-2 fixtures rewritten, dev account kept, repo `Saher-Anwar/Sabeel-V2`, dev account cleaned (all but `Bill_Watch`). P3-12: repo public, so the prod approval uses environment required reviewers. No gap open. Owner actions in CR-3 §8 (incl. blocking the legacy key routes) |
 | M0 Scaffold, tooling & CI | done, except two checks that need a push or an arm64 host (see M0 notes) | `milestone/M0-scaffold` | 2026-12-05: M0.1 – M0.6 built and green locally and in a fresh clone; M0.7 is a human checklist. Not merged, not pushed. Details in *M0 notes* below |
 | M1 Terraform foundation | done | `milestone/M1-terraform-foundation` | 2026-12-05: M1.1 – M1.7 built and tested, code review done; dev bootstrap applied, the first dev stack applied, destroyed and re-applied (M1.7). Staging and prod use the dev account for now (CR-4); one VPC per account, built by the bootstrap (CR-5, closes G-17 and G-18). PR #3: CI green, including the first staging and prod plans (15 to add each). Open: G-19. Not merged. Details in *M1 notes* |
-| M2 Data layer & migrations | in progress: built, reviewed and green; the dev RDS apply waits for the owner's approval | `milestone/M2-data-layer` | 2026-12-05: M2.1 – M2.7 built test-first; `make lint`, `make test` (07 §5 gates), `make tf` green; code review done and fixed. Dev plan: 6 to add, 1 to change, 0 to destroy (not applied). New gaps G-20 – G-24. Not merged. Details in *M2 notes* |
+| M2 Data layer & migrations | done | `milestone/M2-data-layer` | 2026-12-05: M2.1 – M2.7 built test-first; `make lint`, `make test` (07 §5 gates), `make tf` green; code review done and fixed. Dev RDS `sabeel-dev-saher-db` applied after the owner's approval and verified in AWS; plan shows no changes. New gaps G-20 – G-24. Not merged. Details in *M2 notes* |
 | M3 API skeleton, auth & RBAC | not started | `milestone/m3-api-auth-rbac` | |
 | M4 Async backbone | not started | `milestone/m4-async-backbone` | |
 | M5 School setup, catalogue & content | not started | `milestone/m5-school-setup` | |
@@ -103,8 +103,18 @@ fixtures drop what they create. Each has a regression test.
 * Registering `after_restore` with `snapshot_restore_py` and clearing the Container's caches: M3; proof on staging M16.4.
 * A branch-only coverage gate (M0 note): not added; branch misses are visible in the report.
 
-**Open:** G-20 (roles on RDS), G-21 (CI boundaries and RDS), G-24 (who can restore with the CMK). The dev RDS apply is
-planned and waits for the owner's approval.
+**Applied in the dev account (851725288046), after the owner's approval:** dev stack `sabeel-dev-saher-` gained
+`sabeel-dev-saher-db` (PostgreSQL 18.3, db.t4g.micro, single-AZ, private, storage and Performance Insights on the stack's
+CMK, IAM auth, Database Insights Standard, 1-day backups), its subnet group (the dev isolated subnets), parameter group
+(`in-sync`), `sg-db` (no rules), two log groups, and the key policy's RDS-only `CreateGrant`. The master secret
+`rds!db-…` uses the AWS-managed key and rotates every 7 days (01 A-6). Checked in AWS; plan shows no changes.
+
+**Found by the first apply, fixed:** EC2 rejects a security group description with non-ASCII characters (`§`): the
+apply stopped after 4 of 6 resources, and the rest went in with an ASCII description (a test checks it). `rds.force_ssl
+= 1` is the PostgreSQL 18 default and RDS reports it as `pending-reboot`, so it is declared that way to avoid a
+perpetual change.
+
+**Open:** G-20 (roles on RDS), G-21 (CI boundaries and RDS), G-24 (who can restore with the CMK).
 
 ## M1 notes (2026-12-05)
 
