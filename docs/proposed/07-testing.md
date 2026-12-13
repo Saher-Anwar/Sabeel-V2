@@ -103,7 +103,7 @@ Legend: **FT** fault-injecting transport · **SB** CI org sandbox · **PW** Play
 
 | ID | Level | Box | What it verifies | Req / issue | Tooling |
 |---|---|---|---|---|---|
-| T-FR-01 | I | B | First authenticated call creates `app_user` from `sub`; `/me` read and patch; roles cannot be written through the profile | FR-1, API-2, A-4 | pytest, httpx |
+| T-FR-01 | I | B | First authenticated call creates `app_user` from `sub` and the `email` claim, or links the migrated row with that email (CR-7); the Pre Token Generation trigger adds `email` only when verified; `/me` read and patch; roles cannot be written through the profile | FR-1, API-2, A-4 | pytest, httpx |
 | T-FR-02 | Sys-S | B | Real Cognito pool: sign-up, sign-in, staff TOTP; the authorizer accepts an access token, rejects an ID token and an expired one with the gateway body | FR-1, ADR-08, 02 C-8 | pytest, boto3 |
 | T-FR-03 | I | B | Parent journey: add child → apply → SetupIntent returns `client_secret` + `publishable_key` → attach card (valid ≥ 90 days, else 422) → submit → waitlist and two notification rows | FR-2, FR-13 | httpx, FT |
 | T-FR-04 | I | B | Aid application: presigned upload and download, ownership 404, approve with % → 202 operation + repricing outbox rows; school year (08 P2-41): linking an aid request of another year → 422 `aid_wrong_year` (and the FK rejects a direct insert), a second live request for the same year → 409 `duplicate`; the upload key sits under the request's school-year folder (08 P2-48) | FR-2, FR-5, FR-10 | moto S3 |
