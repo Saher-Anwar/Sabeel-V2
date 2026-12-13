@@ -10,7 +10,7 @@
    T-MIG-05 mode). The tests expect an empty database, so they do not use ``seeded``.
 
 The previous release needs ``scripts/db_setup.py`` (M2 and later). ``--seed`` adds step 2's seed
-(``scripts/seed_local.py --dsn``); it is opt-in while seed_local is a placeholder.
+(``scripts/seed_local.py --dsn``); it is opt-in (``make expand-contract SEED=--seed``).
 """
 
 import argparse

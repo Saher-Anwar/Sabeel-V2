@@ -67,7 +67,7 @@ coverage: ## coverage gates per package (07 §5)
 	$(RUN) coverage report --include='app/entrypoints/auth_triggers.py' --fail-under=100
 	$(RUN) coverage report --fail-under=92
 
-# SEED=--seed adds the previous release's seed data once scripts/seed_local.py seeds anything.
+# SEED=--seed adds the previous release's seed data (scripts/seed_local.py, from M3).
 SEED ?=
 expand-contract: ## T-MIG-05: PREVIOUS=<git ref>'s integration tests on this release's schema (needs Docker)
 	$(RUN) python -m scripts.expand_contract --previous "$(PREVIOUS)" $(SEED)
