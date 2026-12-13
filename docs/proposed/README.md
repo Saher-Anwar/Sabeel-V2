@@ -20,6 +20,7 @@ All documents are **[PROPOSED]**. [00-decisions.md](00-decisions.md) is binding 
 | CR-4 | [cr-4-staging-prod-in-dev-account.md](cr-4-staging-prod-in-dev-account.md) | Change request of 2026-12-05 (temporary): staging and prod use the dev account until the legacy account is bootstrapped (P4-1) |
 | CR-5 | [cr-5-one-vpc-per-account.md](cr-5-one-vpc-per-account.md) | Change request of 2026-12-05: one VPC per account, built by the bootstrap; CI roles build no network (P5-1, closes G-17 and G-18) |
 | CR-6 | [cr-6-m2-gaps.md](cr-6-m2-gaps.md) | Change request of 2026-12-13: gaps found in M2. `migrate` creates the roles on RDS, RDS in the CI boundaries, restore by the break-glass role, `seed_local.py` from M3, the `operation` status map (P6-1 – P6-6, closes G-20 – G-24) |
+| CR-7 | [cr-7-m3-gaps.md](cr-7-m3-gaps.md) | Change request of 2026-12-13: gaps found in M3. A Pre Token Generation trigger adds the verified `email` to access tokens for JIT; migration `0002` seeds the default roles and `migrate` assigns the first Admin (P7-1, P7-2) |
 | – | [img/01-container.drawio](img/01-container.drawio) | Simplified draw.io version of the 01 §2 container diagram with AWS icons (the Mermaid in 01 is authoritative) |
 | – | [draft/00-sketch.md](draft/00-sketch.md), [draft/00-sketch.drawio](draft/00-sketch.drawio) | Early scratch sketch from before CR-1; superseded by 01 and not binding |
 

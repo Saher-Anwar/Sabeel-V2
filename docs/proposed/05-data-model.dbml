@@ -348,7 +348,7 @@ Table role {
   id uuid [pk, default: `uuidv7()`]
   name varchar(64) [not null]
   description varchar(500)
-  is_system boolean [not null, default: false, note: 'Seeded default roles (02 §2). Editable, not deletable']
+  is_system boolean [not null, default: false, note: 'Seeded default roles (02 §2), inserted by migration 0002 (CR-7). Editable, not deletable']
   created_by uuid
   created_at timestamptz [not null, default: `now()`]
   updated_at timestamptz [not null, default: `now()`]
