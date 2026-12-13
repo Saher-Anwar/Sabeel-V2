@@ -297,7 +297,7 @@ Not tested because they are as-is observations used as the load profile: NFR-1, 
 | T-MIG-11 | I | W | ETL `dependants` (CR-3 G-8): each valid legacy dependant becomes one `student` with its `student_guardian` row; an existing (guardian, first, last, date of birth) is skipped; malformed items become ETL findings; a second ETL run adds no row | NFR-15, 05 ETL, OQ-D4 | Testcontainers |
 | T-ARC-01 | U | W | import-linter contracts of 06 §2.1 hold | 06 B-3 | import-linter |
 | T-ARC-02 | U | W | The `Op` enum, the handlers and both key builders correspond one to one; `ops_table` agrees with `permissions.py` (03 §3.2) | 06 B-5, B-7 | pytest |
-| T-ARC-03 | U | W | No `async def` in `app/` except the one `raw_body` dependency; `auth_triggers` imports only `boto3` and the standard library; the import-time budget of `api` holds | 06 B-2, REQ-2 | pytest, `-X importtime` |
+| T-ARC-03 | U | W | No `async def` in `app/` except the `raw_body` dependency and `app/api/middleware.py` (CR-7 P7-3); `auth_triggers` imports only `boto3` and the standard library; the import-time budget of `api` holds | 06 B-2, REQ-2 | pytest, `-X importtime` |
 | T-ARC-04 | U | W | Settings guards: staging and prod reject password auth; an env value shaped like `sk_`, `rk_` or `whsec_` aborts startup | ADR-14 | pytest |
 | T-ARC-05 | U | W | A Stripe write inside an open transaction raises `WriteInTransaction`; the after-restore hook drops the pool and caches | STR-8, 06 B-R2 | pytest |
 | T-ARC-06 | I | W | One connection per request: a dependency that holds a connection while the service opens its own fails within `pool_timeout`; the real `require()` does not hold one | 06 B-R3, 01 A-9 | pytest, Testcontainers |
