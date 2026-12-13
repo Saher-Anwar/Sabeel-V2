@@ -83,7 +83,7 @@ Binding: [00-decisions.md](00-decisions.md) ADR-05, ADR-07, ADR-11, ADR-12 (CR-1
 | | `ops_alert` | Alarm messages for the portal's notifications dropdown (04 O-9, 08 P2-12) |
 | | `job_run` | Once-per-day job guard |
 
-View `operation` (outbox → `queued/running/succeeded/failed`), view `product_donation_stats`, sequence `membership_number_seq`, trigger function `touch_updated_at()`.
+View `operation` (outbox → `queued/running/succeeded/failed`, mapped in CR-6 §2.5), view `product_donation_stats`, sequence `membership_number_seq`, trigger function `touch_updated_at()`.
 
 ## 2. Conventions
 
@@ -113,7 +113,7 @@ View `operation` (outbox → `queued/running/succeeded/failed`), view `product_d
 
 | Column | Why there is no FK |
 |---|---|
-| `outbox.aggregate_type/aggregate_id` | Only builds `resource_url` for `/operations/{id}`. The real FKs are on the domain rows, and the outbox spans every aggregate |
+| `outbox.aggregate_type/aggregate_id` | Only builds `resource_url` for `/operations/{id}`, in the route (CR-6 §2.5). The real FKs are on the domain rows, and the outbox spans every aggregate |
 | `notification.entity_type/entity_id` | Part of the dedupe key; the notification must survive the entity |
 | `audit_event.actor_app_user_id`, `entity_*` | The trail must outlive deletes and anonymisation until its own 7-year purge (NFR-24, 08 P2-10) |
 | `stripe_event.related_object_id`, `reconciliation_finding.stripe_object_id` | Stripe ids, not local rows |

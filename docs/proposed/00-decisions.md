@@ -202,7 +202,7 @@ worker(id):  acct, row = stored stripe_event row
 | `sabeel/<env>/stripe/org-key-worker` | `sk_org_…` (`worker` permissions) | `worker` and `jobs` roles | Same |
 | `sabeel/<env>/turnstile-secret` (08 P2-14) | Cloudflare Turnstile secret key (guest donation bot check) | `api` role | On staff change or suspicion: rotate in the Cloudflare dashboard → `PutSecretValue` |
 | `sabeel/<env>/stripe/event-destination-signing-secret` | `whsec_…` | `api` role | Every 180 days: "Roll secret" with up to 7 days of overlap (Stripe signs with both) → `PutSecretValue` |
-| RDS-managed master secret (`rds!db-…`), both envs (CR-2, 01 A-6) | Master user password | Break-glass role only | RDS-managed, every 7 days |
+| RDS-managed master secret (`rds!db-…`), both envs (CR-2, 01 A-6) | Master user password | `migrate` role (creates the roles, CR-6 §2.1) and break-glass role | RDS-managed, every 7 days |
 | `sabeel/ci/stripe/org-key-api`, `…/org-key-worker`, `…/org-key-harness`, one set for CI, not tied to an environment (CR-2, 07 §5) | CI org-sandbox keys: the real `api` and `worker` shapes, plus a harness key with test-only rights (refunds, destination and account changes in the sandbox) | `ci-test` GitHub OIDC role | Every 180 days |
 
   - **Access:** each secret has a resource policy that denies `GetSecretValue` to every principal except its readers and a break-glass role. Secrets use the AWS-managed key, and CloudTrail logs every read (NFR-24).
