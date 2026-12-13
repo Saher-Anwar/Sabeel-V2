@@ -1,5 +1,6 @@
 # A dev stack (CR-3 §2.1): the staging shape with smaller, disposable settings, in the account VPC (CR-5).
-# M1 holds the foundation of 01 §10 and M2 the database; later milestones add queues, functions and the API.
+# M1 holds the foundation of 01 §10, M2 the database and M3 the functions and the API (functions.tf);
+# later milestones add queues, buckets and schedules.
 data "aws_caller_identity" "current" {}
 
 # Whoever applies the stack: a developer's IAM user or role (an assumed role resolves to the role).
@@ -61,6 +62,11 @@ module "database" {
   multi_az              = false
   backup_retention_days = 1
   protect               = false
+
+  client_security_group_ids = {
+    api     = module.api.security_group_id
+    migrate = module.migrate.security_group_id
+  }
 
   tags = { Component = "data", DataClass = "pii-minor" }
 }

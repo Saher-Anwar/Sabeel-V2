@@ -44,3 +44,25 @@ output "database" {
     master_user_secret_arn = module.database.master_user_secret_arn
   }
 }
+
+output "api_endpoint" {
+  description = "The HTTP API's execute-api URL (no custom domain in dev, CR-3 §2.1), e.g. <url>/v1/health."
+  value       = module.http_api.endpoint
+}
+
+output "functions" {
+  description = "Function names, for invoking migrate and reading logs."
+  value = {
+    api           = module.api.function_name
+    migrate       = module.migrate.function_name
+    auth_triggers = module.auth_triggers.function_name
+  }
+}
+
+output "identity" {
+  description = "The stack's user pool and the portal app client."
+  value = {
+    user_pool_id = module.identity.user_pool_id
+    client_id    = module.identity.client_id
+  }
+}

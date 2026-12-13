@@ -29,4 +29,35 @@ locals {
       conditions     = [{ test = "Bool", variable = "kms:GrantIsForAWSResource", values = ["true"] }]
     },
   ]
+
+  # CR-3 §2.1: no SnapStart and no reserved concurrency (module defaults), Terraform moves the
+  # alias, 3-day logs.
+  dev_lambda = {
+    alias_managed_by   = "terraform"
+    log_retention_days = 3
+  }
+
+  # The functions that reach RDS: private subnets, and sg-db as the target of their 5432 egress.
+  function_vpc = {
+    vpc_id               = data.aws_vpc.account.id
+    subnet_ids           = sort(data.aws_subnets.private.ids)
+    db_security_group_id = module.database.security_group_id
+  }
+
+  lambda_package = {
+    s3_bucket        = aws_s3_object.lambda_zip.bucket
+    s3_key           = aws_s3_object.lambda_zip.key
+    source_code_hash = filebase64sha256(var.lambda_zip)
+  }
+
+  # Names only, never a secret (ADR-14). Each function adds its own SABEEL_DB_USER.
+  db_environment = {
+    SABEEL_ENVIRONMENT        = var.environment
+    SABEEL_NOTIFICATIONS_MODE = "log"
+    SABEEL_DB_HOST            = module.database.address
+    SABEEL_DB_PORT            = tostring(module.database.port)
+  }
+
+  # rds-db:connect ARNs end in /<database user> (01 §8.1).
+  rds_db_user_arn_prefix = "arn:aws:rds-db:us-east-1:${local.account_id}:dbuser:${module.database.resource_id}"
 }

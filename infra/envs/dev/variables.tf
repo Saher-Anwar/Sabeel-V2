@@ -24,6 +24,16 @@ variable "expires_at" {
   }
 }
 
+variable "lambda_zip" {
+  description = "Path of the arm64 Lambda zip from scripts/build_zip.sh (06 B-1), relative to this folder: ../../../dist/sabeel-lambda.zip."
+  type        = string
+
+  validation {
+    condition     = !strcontains(var.lambda_zip, "UNOFFICIAL")
+    error_message = "lambda_zip must be the arm64 build: an UNOFFICIAL zip is for local checks only (scripts/build_zip.sh)."
+  }
+}
+
 variable "name" {
   description = "The developer's handle: names are sabeel-dev-<name>-, state is envs/dev/<name>/ (CR-3 §2.1)."
   type        = string

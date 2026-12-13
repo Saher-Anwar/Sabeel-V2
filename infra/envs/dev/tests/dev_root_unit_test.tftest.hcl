@@ -54,6 +54,7 @@ mock_provider "aws" {
 variables {
   name       = "alice"
   expires_at = "2026-12-05T20:00:00Z"
+  lambda_zip = "tests/fake_lambda.zip.txt"
 }
 
 run "dev_stack_names_and_secrets" {
@@ -100,6 +101,39 @@ run "dev_database_is_small_disposable_and_isolated" {
     ])
     error_message = "The deployers' only key use is CreateGrant through RDS."
   }
+}
+
+run "dev_functions_and_api_follow_cr3" {
+  command = plan
+
+  assert {
+    condition = output.functions == {
+      api           = "sabeel-dev-alice-api"
+      migrate       = "sabeel-dev-alice-migrate"
+      auth_triggers = "sabeel-dev-alice-auth-triggers"
+    }
+    error_message = "The M3 functions are sabeel-dev-<name>-api, -migrate and -auth-triggers."
+  }
+
+  assert {
+    condition     = local.dev_lambda == { alias_managed_by = "terraform", log_retention_days = 3 }
+    error_message = "Dev functions: Terraform moves the alias, logs kept 3 days (CR-3 §2.1); no SnapStart or reserved concurrency is passed."
+  }
+
+  assert {
+    condition     = local.db_environment.SABEEL_ENVIRONMENT == "dev" && !contains(keys(local.db_environment), "SABEEL_DB_PASSWORD")
+    error_message = "Dev functions run as environment dev with IAM auth: no password in the environment (ADR-14)."
+  }
+}
+
+run "rejects_unofficial_zip" {
+  command = plan
+
+  variables {
+    lambda_zip = "../../../dist/sabeel-lambda-UNOFFICIAL-amd64.zip"
+  }
+
+  expect_failures = [var.lambda_zip]
 }
 
 run "rejects_environment_other_than_dev" {

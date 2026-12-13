@@ -1,0 +1,1 @@
+Stand-in for the Lambda zip in plan-only tests: only its hash is read.

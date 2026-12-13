@@ -1,7 +1,9 @@
 """T-API-07 (route walk), T-TEN-01 (no account in the spec) and the route tables against 02."""
 
+import json
 import re
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -105,6 +107,22 @@ def test_public_routes_are_the_11_of_02() -> None:
     documented = {key for key, value in route_access().items() if value.access == "public"}
     assert len(PUBLIC_ROUTES) == 11
     assert {(m, template(p)) for m, p in PUBLIC_ROUTES} == documented
+
+
+GATEWAY_PUBLIC_ROUTES = Path(__file__).parents[3] / "infra/modules/http_api/public_routes.json"
+# 02 C-14: public GETs 10/20, the Stripe destination 25/50, the guest checkout 2/5.
+C14_THROTTLES = {
+    ("POST", "/v1/stripe/events"): {"rate": 25, "burst": 50},
+    ("POST", "/v1/public/checkout-sessions"): {"rate": 2, "burst": 5},
+}
+
+
+def test_the_gateway_public_routes_are_public_routes_with_c14_throttles() -> None:
+    gateway = json.loads(GATEWAY_PUBLIC_ROUTES.read_text())
+    routes = {tuple(key.split(" ", 1)): value for key, value in gateway.items()}
+    assert set(routes) == PUBLIC_ROUTES
+    for route, throttle in routes.items():
+        assert throttle == C14_THROTTLES.get(route, {"rate": 10, "burst": 20}), route
 
 
 _ACCOUNT = re.compile(r"account|stripe[_-]?context|^acct", re.IGNORECASE)

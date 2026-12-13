@@ -1,0 +1,13 @@
+{
+  "GET /v1/health": { "rate": 10, "burst": 20 },
+  "GET /v1/products": { "rate": 10, "burst": 20 },
+  "GET /v1/products/{product_id}": { "rate": 10, "burst": 20 },
+  "GET /v1/categories": { "rate": 10, "burst": 20 },
+  "GET /v1/categories/{category_id}": { "rate": 10, "burst": 20 },
+  "GET /v1/partners": { "rate": 10, "burst": 20 },
+  "GET /v1/partners/{partner_id}": { "rate": 10, "burst": 20 },
+  "GET /v1/ramadan-configs/{year}": { "rate": 10, "burst": 20 },
+  "GET /v1/public/checkout-sessions/{attempt_id}": { "rate": 10, "burst": 20 },
+  "POST /v1/stripe/events": { "rate": 25, "burst": 50 },
+  "POST /v1/public/checkout-sessions": { "rate": 2, "burst": 5 }
+}
