@@ -108,6 +108,10 @@ class Settings(BaseSettings):
     db_user: str | None = None
     """Postgres role of the entrypoint: app_api, app_worker, app_jobs or app_migrator (01 A-6)."""
 
+    db_master_secret_arn: str | None = None
+    """``migrate`` only: the RDS-managed master secret, read on each run (CR-6 §2.1). Unset where
+    an administrator prepares the roles instead (local, CI: ``scripts/db_setup.py``)."""
+
     db_password: SecretStr | None = None
     """Only with ``db_auth=password``, so only in ``local`` and ``ci`` (Compose and test DBs)."""
 

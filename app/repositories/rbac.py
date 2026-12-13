@@ -5,12 +5,13 @@ from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from datetime import date
 
-from sqlalchemy import delete, exists, func, select
+from sqlalchemy import delete, exists, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.db.models import Role, RoleAssignment, RolePermission, RoleProgramScope, Teacher
+from app.db.roles import OWNER
 from app.domain.enums import ProgramType
 from app.domain.rbac.permissions import Permission, RoleGrant
 from app.repositories.pagination import Keys, keyset_page
@@ -150,6 +151,17 @@ def assignment_page(
     return keyset_page(
         session, statement, RoleAssignment.granted_at, RoleAssignment.id, limit=limit, after=after
     )
+
+
+def act_as_owner(session: Session) -> None:
+    """``app_migrator`` writes data only as ``app_owner`` (``migrate``'s first Admin, CR-7)."""
+    session.execute(text(f"SET LOCAL ROLE {OWNER}"))
+
+
+def system_role(session: Session, name: str) -> Role | None:
+    return session.scalars(
+        select(Role).where(Role.is_system, func.lower(Role.name) == name.lower())
+    ).one_or_none()
 
 
 def anyone_holds(session: Session, permission: Permission) -> bool:
