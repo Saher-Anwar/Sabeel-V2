@@ -11,7 +11,7 @@ Status values: `not started` · `in progress` · `blocked` · `done`.
 | CR-3 Environments & gap fixes | in progress (owner review) | `docs/cr-3-environments` | 2026-12-05: [CR-3](../proposed/cr-3-environments.md) records owner answers P3-1 – P3-7 (dev stacks, CI-only staging/prod, 4 sandbox accounts, new repo, OQ-6) and fixes G-1, G-3 – G-9, G-11, G-13 across 00, 01, 06, 07, 08, 09, CLAUDE.md, the guard hook and the backlog. Then P3-8 – P3-11: G-2 fixtures rewritten, dev account kept, repo `Saher-Anwar/Sabeel-V2`, dev account cleaned (all but `Bill_Watch`). P3-12: repo public, so the prod approval uses environment required reviewers. No gap open. Owner actions in CR-3 §8 (incl. blocking the legacy key routes) |
 | M0 Scaffold, tooling & CI | done, except two checks that need a push or an arm64 host (see M0 notes) | `milestone/M0-scaffold` | 2026-12-05: M0.1 – M0.6 built and green locally and in a fresh clone; M0.7 is a human checklist. Not merged, not pushed. Details in *M0 notes* below |
 | M1 Terraform foundation | done | `milestone/M1-terraform-foundation` | 2026-12-05: M1.1 – M1.7 built and tested, code review done; dev bootstrap applied, the first dev stack applied, destroyed and re-applied (M1.7). Staging and prod use the dev account for now (CR-4); one VPC per account, built by the bootstrap (CR-5, closes G-17 and G-18). PR #3: CI green, including the first staging and prod plans (15 to add each). Open: G-19. Not merged. Details in *M1 notes* |
-| M2 Data layer & migrations | not started | `milestone/m2-data-layer` | |
+| M2 Data layer & migrations | done | `milestone/M2-data-layer` | 2026-12-05: M2.1 – M2.7 built test-first; `make lint`, `make test` (07 §5 gates), `make tf` green; code review done and fixed. Dev RDS `sabeel-dev-saher-db` applied after the owner's approval and verified in AWS; plan shows no changes. New gaps G-20 – G-24. Not merged. Details in *M2 notes* |
 | M3 API skeleton, auth & RBAC | not started | `milestone/m3-api-auth-rbac` | |
 | M4 Async backbone | not started | `milestone/m4-async-backbone` | |
 | M5 School setup, catalogue & content | not started | `milestone/m5-school-setup` | |
@@ -28,6 +28,93 @@ Status values: `not started` · `in progress` · `blocked` · `done`.
 | M16 Delivery pipeline & environments | not started | `milestone/m16-delivery` | Staging/prod via CI only (CR-3 P3-2); prod approval via the `production` environment's required reviewers (repo public, P3-12); adds `preview.yml` for dev stacks |
 | M17 System, load & security tests | not started | `milestone/m17-system-tests` | |
 | M18 Data migration & cutover | not started | `milestone/m18-cutover` | |
+
+## M2 notes (2026-12-05)
+
+**Built**
+* M2.1: `app/db/engine.py` (pool of one, no overflow, 1 s `pool_timeout`, a fresh password or IAM token per connect,
+  `verify-full` with the bundled us-east-1 CAs), `session.py`, `uow.py` (`transaction`, read-only `read`, `run` with one
+  retry on 40001/40P01, the `WriteInTransaction` flag, nested transactions refused at once).
+* M2.2 – M2.4: the 60 tables of the 05 DBML as ORM models in 7 modules, 48 enums in `app/domain/enums.py`, the
+  `version` lock, `updated_at` from the `touch_updated_at` trigger read back with RETURNING.
+* M2.5: Alembic baseline `0001` (forward-only, generated then reviewed), `migrations/env.py` (runs as `app_owner`,
+  refuses offline mode and a default schema of `app`), the DBML oracle `tests/oracles/constraints.py`.
+* M2.6: `app/db/roles.py` (`app_owner` NOLOGIN owns everything; `app_migrator` may only `SET ROLE app_owner`; the
+  runtime roles get `search_path`, statement, lock and idle timeouts by `ALTER ROLE`), default privileges,
+  `audit_event` INSERT and SELECT only, `purge_audit()` SECURITY DEFINER for `app_jobs` only and never inside 7 years,
+  `app/repositories/transitions.py` (status-guarded UPDATE).
+* M2.7: `modules/database` in the three roots (dev t4g.micro single-AZ, 1-day backups, unprotected; staging t4g.micro and
+  prod t4g.small Multi-AZ, 14-day PITR, protected); `kms_key` usage grants with conditions (closes M1-12); the `migrate`
+  entrypoint (`app_migrator` only, returns the revision); the SnapStart `after_restore` hook; `scripts/db_setup.py`
+  (roles, database ACLs and upgrade for local and CI: the test template, `make up`, the harness); the T-MIG-05 harness
+  `scripts/expand_contract.py` (`make expand-contract PREVIOUS=<ref>`).
+
+**Tests by ID** (294 pytest tests in all, `make tf` 86 `terraform test` runs)
+* T-MIG-01 (`test_migrations.py`): empty database → head as `app_migrator`, one head, `alembic check` clean, re-run is
+  a no-op, every object owned by `app_owner`.
+* T-MIG-02 (`test_schema.py`): tables, enums, 124 FKs by name, triggers, sequence and functions, then per table (60
+  cases) columns, types, nullability, defaults, PK, CHECKs and indexes. CHECKs and indexes are compared by letting
+  Postgres deparse the oracle's SQL next to the real object (rolled back).
+* T-MIG-03: every FK has an index led by its first column, with the 05 §5 exemptions.
+* T-MIG-04, T-NFR-06 (`test_grants.py`): DML only on `app` tables, 10 DDL attempts refused per runtime role, role
+  attributes and settings, `purge_audit` limits; the audit row commits and rolls back with the action, UPDATE, DELETE and
+  TRUNCATE refused.
+* T-MIG-05: run once with `PREVIOUS=HEAD`: 62 passed, 69 `release_schema` tests skipped by design.
+* T-TEN-04, T-TEN-08 (`test_constraints.py`), the database half: 11 cross-account links rejected by the named
+  composite FKs, a row cannot move to another account; one active account per purpose.
+* T-SM-04 (`test_transitions.py`): concurrent approve and reject, the loser changes no row.
+* T-ARC-05: the `WriteInTransaction` flag in both kinds of transaction (M2.1) and the restore hook (new connection,
+  `test_bootstrap.py`). T-ARC-06 (`test_uow.py`): a second checkout fails within `pool_timeout`.
+* T-TF-01 (`modules/database`, 11 runs; `kms_key` +2), T-TF-02 (the three roots plan with the database).
+* Coverage: `app/db` + `app/repositories` 100 % with branches (gate 90 %); whole app over the 92 % gate.
+
+**Code review (2026-12-05), fixed:** `log_connections` is a list on PostgreSQL 18 (`"1"` would have failed the apply);
+`log_error_verbosity = terse` keeps row values out of error DETAIL lines (04 §2.2); `updated_at` read after the
+Unit of Work closed raised `DetachedInstanceError` (now `eager_defaults`); `transition()` left a loaded row stale, so a
+later ORM edit raised `StaleDataError` (now an ORM-enabled UPDATE with `synchronize_session="fetch"`, and `version` only
+where it exists); `read()` refuses a commit; `current_revision()` restores the caller's role; the Alembic CLI uses the
+checked settings; `db_setup` needs `SABEEL_ENVIRONMENT` set; the harness seed is opt-in; `make up` builds first;
+fixtures drop what they create. Each has a regression test.
+
+**Design notes (the design followed; recorded, no CR)**
+* `ix_notification_status`: the DBML has it partial (`status = 'queued'`), 05 §5 also wants it for the admin "failed"
+  list. The DBML is the source; M13 can widen it.
+* jsonb type CHECKs: the DBML has 3, 05 §2 says every jsonb column has one. The DBML is the source.
+* `app_migrator` has no `search_path` role setting: Alembic compares schemas wrongly when `app` is the default schema.
+  It runs as `app_owner` with schema-qualified names. The runtime roles have `search_path = app` (05 §7).
+* T-MIG-04 is read as the `app` tables; the runtime roles have nothing on `alembic_version`.
+* T-MIG-05 uses two databases: `seeded` (the previous release plus its seed, to prove the upgrade over rows) and
+  `template` (its schema only), because the previous release's tests expect empty databases. Tests that assert one
+  release's exact schema carry `release_schema` and are skipped there. The previous release needs `db_setup.py` (M2+).
+* Compose keeps the 06 §4 services: `make up` runs `db_setup.py` in the `api` image instead of a new service.
+* RDS details 01 §7 leaves open, chosen here: master user `sabeel_admin`; backups 06:00 – 06:30 UTC, maintenance Sunday
+  06:30 – 07:30 UTC; CA `rds-ca-rsa2048-g1`; major version 18 (RDS default minor 18.3); `postgresql` and `upgrade`
+  logs exported to log groups made first with 30-day retention (01 A-17); log parameters that keep values out (04 §2.2);
+  no Enhanced Monitoring (checkov CKV_AWS_118 skipped: Database Insights Standard is the design's choice).
+* The data CMK lets the deployer `kms:CreateGrant` only through RDS and only for AWS resources: in dev the principal that
+  applies and `sabeel-ci-dev`, in staging and prod `sabeel-ci-apply-<env>`.
+* sg-db has no ingress until the functions' groups exist (M3), so the dev instance is unreachable for now; the isolated
+  subnets route only inside the VPC and their NACL admits only the dev /20 (checked in AWS).
+
+**Deferred**
+* The views `operation` and `product_donation_stats` (G-22): M4.8 and M9.
+* The worker halves of T-TEN-04 and T-TEN-08 (it uses the stored account ref, never rewrites it): M7.
+* The seed step of T-MIG-05 (G-23): `seed_local.py` is M3.8 (CR-6); the first real run needs a previous release, so CI wiring is M16 (07 pre-release).
+* Registering `after_restore` with `snapshot_restore_py` and clearing the Container's caches: M3; proof on staging M16.4.
+* A branch-only coverage gate (M0 note): not added; branch misses are visible in the report.
+
+**Applied in the dev account (851725288046), after the owner's approval:** dev stack `sabeel-dev-saher-` gained
+`sabeel-dev-saher-db` (PostgreSQL 18.3, db.t4g.micro, single-AZ, private, storage and Performance Insights on the stack's
+CMK, IAM auth, Database Insights Standard, 1-day backups), its subnet group (the dev isolated subnets), parameter group
+(`in-sync`), `sg-db` (no rules), two log groups, and the key policy's RDS-only `CreateGrant`. The master secret
+`rds!db-…` uses the AWS-managed key and rotates every 7 days (01 A-6). Checked in AWS; plan shows no changes.
+
+**Found by the first apply, fixed:** EC2 rejects a security group description with non-ASCII characters (`§`): the
+apply stopped after 4 of 6 resources, and the rest went in with an ASCII description (a test checks it). `rds.force_ssl
+= 1` is the PostgreSQL 18 default and RDS reports it as `pending-reboot`, so it is declared that way to avoid a
+perpetual change.
+
+**Gaps:** G-20 – G-24 are resolved in design by CR-6 (`docs/cr-6-m2-gaps`, P6-1 – P6-6); their tasks are M3.8, M3.9, M4.8, M12.3 and M16.7.
 
 ## M1 notes (2026-12-05)
 

@@ -1,4 +1,5 @@
-# Local development stack (06 §4). `docker compose up` starts postgres, api and worker.
+# Local development stack (06 §4). `make up` starts postgres, creates the roles of 05 §7 and migrates
+# (scripts/db_setup.py, run once in the api image), then starts api and worker.
 #   profile stripe-cli   the Stripe CLI listener (needs STRIPE_API_KEY, a SANDBOX key, in .env)
 #   profile aws          a moto server for S3, SES and Secrets Manager (ADR-03)
 # e.g. COMPOSE_PROFILES=stripe-cli,aws docker compose up
@@ -33,10 +34,14 @@ services:
         "--host", "0.0.0.0", "--port", "8000",
         "--reload", "--reload-dir", "app",
       ]
-    environment:
+    environment: &app-environment
       SABEEL_ENVIRONMENT: local
       SABEEL_NOTIFICATIONS_MODE: log
       SABEEL_DB_AUTH: password
+      SABEEL_DB_HOST: postgres
+      SABEEL_DB_NAME: sabeel
+      SABEEL_DB_USER: app_api
+      SABEEL_DB_PASSWORD: sabeel # local only; the login roles' password, set by scripts/db_setup.py
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     volumes:
@@ -57,9 +62,8 @@ services:
       dockerfile: docker/dev.Dockerfile
     command: ["python", "-m", "scripts.dev_worker"]
     environment:
-      SABEEL_ENVIRONMENT: local
-      SABEEL_NOTIFICATIONS_MODE: log
-      SABEEL_DB_AUTH: password
+      <<: *app-environment
+      SABEEL_DB_USER: app_worker
     volumes:
       - .:/workspace
     depends_on:

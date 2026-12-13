@@ -55,6 +55,16 @@ run "staging_tfvars_plan" {
   command = plan
 
   assert {
+    condition     = output.database.identifier == "sabeel-staging-db" && var.db_instance_class == "db.t4g.micro" && var.db_multi_az == false
+    error_message = "staging: sabeel-staging-db on db.t4g.micro, multi_az = false (ADR-05)."
+  }
+
+  assert {
+    condition     = tolist(local.deployer_arns) == tolist(["arn:aws:iam::111122223333:role/sabeel-ci-apply-staging"])
+    error_message = "Only the staging deploy role may create RDS grants on the data key (CR-3 §2.2, M1-12)."
+  }
+
+  assert {
     condition     = output.name_prefix == "sabeel-staging-"
     error_message = "Names are sabeel-staging- (00 Canonical names)."
   }

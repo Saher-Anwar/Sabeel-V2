@@ -61,17 +61,32 @@ variable "tags" {
 }
 
 variable "usage_grants" {
-  description = "Key use by IAM roles. via_services limits the grant to calls made through those services (kms:ViaService), e.g. s3.us-east-1.amazonaws.com."
+  description = "Key use by IAM principals. via_services limits the grant to calls made through those services (kms:ViaService), e.g. s3.us-east-1.amazonaws.com; conditions add any other condition (e.g. kms:GrantIsForAWSResource)."
   type = list(object({
     sid            = string
     principal_arns = list(string)
     actions        = list(string)
     via_services   = optional(list(string), [])
+    conditions = optional(list(object({
+      test     = string
+      variable = string
+      values   = list(string)
+    })), [])
   }))
   default = []
 
   validation {
     condition     = alltrue([for g in var.usage_grants : !contains(g.actions, "kms:*") && length(g.principal_arns) > 0])
     error_message = "Each usage grant needs at least one principal and no kms:* wildcard (01 §8.3)."
+  }
+
+  validation {
+    condition = alltrue([
+      for g in var.usage_grants : !contains(g.actions, "kms:CreateGrant") || (
+        length(g.via_services) > 0 &&
+        anytrue([for c in g.conditions : c.variable == "kms:GrantIsForAWSResource" && c.test == "Bool" && c.values == tolist(["true"])])
+      )
+    ])
+    error_message = "kms:CreateGrant only through a service (via_services) and with kms:GrantIsForAWSResource = true (01 §8.3, M1-12)."
   }
 }

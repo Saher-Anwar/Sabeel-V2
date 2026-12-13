@@ -3,6 +3,7 @@ mock_provider "aws" {
   mock_data "aws_caller_identity" {
     defaults = {
       account_id = "111122223333"
+      arn        = "arn:aws:iam::111122223333:user/alice"
     }
   }
 
@@ -21,6 +22,12 @@ mock_provider "aws" {
   mock_data "aws_subnets" {
     defaults = {
       ids = ["subnet-0bbbbbbbbbbbbbbbb", "subnet-0aaaaaaaaaaaaaaaa"]
+    }
+  }
+
+  mock_data "aws_iam_session_context" {
+    defaults = {
+      issuer_arn = "arn:aws:iam::111122223333:user/alice"
     }
   }
 
@@ -70,6 +77,28 @@ run "dev_stack_names_and_secrets" {
   assert {
     condition     = output.vpc_id == "vpc-0123456789abcdef0" && output.private_subnet_ids == tolist(["subnet-0aaaaaaaaaaaaaaaa", "subnet-0bbbbbbbbbbbbbbbb"])
     error_message = "The root uses the account VPC and its environment's subnets, and builds no network (CR-5)."
+  }
+}
+
+run "dev_database_is_small_disposable_and_isolated" {
+  command = plan
+
+  assert {
+    condition     = output.database.identifier == "sabeel-dev-alice-db"
+    error_message = "The dev stack's instance is sabeel-dev-<name>-db (CR-3 §2.1)."
+  }
+
+  assert {
+    condition     = tolist(local.deployer_arns) == tolist(["arn:aws:iam::111122223333:user/alice", "arn:aws:iam::111122223333:role/sabeel-ci-dev"])
+    error_message = "The developer who applies and the preview role may create RDS grants on the data key (M1-12)."
+  }
+
+  assert {
+    condition = alltrue([
+      for g in local.rds_usage_grants :
+      tolist(g.actions) == tolist(["kms:CreateGrant"]) && tolist(g.via_services) == tolist(["rds.us-east-1.amazonaws.com"])
+    ])
+    error_message = "The deployers' only key use is CreateGrant through RDS."
   }
 }
 
