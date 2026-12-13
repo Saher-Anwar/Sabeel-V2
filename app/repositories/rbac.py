@@ -80,7 +80,9 @@ def set_permissions(
 
 def set_program_types(session: Session, role_id: uuid.UUID, types: Iterable[ProgramType]) -> None:
     session.execute(delete(RoleProgramScope).where(RoleProgramScope.role_id == role_id))
-    rows = [{"role_id": role_id, "program_type": t} for t in sorted(types)]
+    rows = [
+        {"role_id": role_id, "program_type": t} for t in sorted(set(types))
+    ]  # a repeat is one row
     if rows:
         session.execute(insert(RoleProgramScope), rows)
 

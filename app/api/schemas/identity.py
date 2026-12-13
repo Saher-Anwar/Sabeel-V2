@@ -4,6 +4,7 @@ import uuid
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints
+from pydantic.json_schema import SkipJsonSchema
 
 from app.api.schemas.common import Strict, UtcDatetime
 from app.domain.enums import AppUserStatus, ProgramType
@@ -71,7 +72,9 @@ class MePatch(Strict):
 
     first_name: Name | None = None
     last_name: Name | None = None
-    email_locale: Annotated[Literal["en", "ar"] | None, AfterValidator(_not_null)] = None
+    email_locale: Annotated[
+        Literal["en", "ar"] | SkipJsonSchema[None], AfterValidator(_not_null)
+    ] = None
 
 
 class PermissionOut(BaseModel):
@@ -129,13 +132,17 @@ class RoleCreate(Strict):
 
 
 class RolePatch(Strict):
-    name: Annotated[RoleName | None, AfterValidator(_not_null)] = None
+    """Absent fields stay; ``null`` is refused except for ``description`` (02 C-5)."""
+
+    name: Annotated[RoleName | SkipJsonSchema[None], AfterValidator(_not_null)] = None
     description: Description | None = None
     permissions: Annotated[
-        list[PermissionKey] | None, AfterValidator(_not_null), Field(max_length=32)
+        Annotated[list[PermissionKey], Field(max_length=32)] | SkipJsonSchema[None],
+        AfterValidator(_not_null),
     ] = None
     program_types: Annotated[
-        list[ProgramType] | None, AfterValidator(_not_null), Field(max_length=4)
+        Annotated[list[ProgramType], Field(max_length=4)] | SkipJsonSchema[None],
+        AfterValidator(_not_null),
     ] = None
 
 

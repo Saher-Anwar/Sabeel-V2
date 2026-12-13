@@ -9,6 +9,8 @@ unexport VIRTUAL_ENV
 UV ?= uv
 RUN := $(UV) run --frozen
 GITLEAKS_IMAGE ?= ghcr.io/gitleaks/gitleaks:v8.30.1
+OASDIFF_IMAGE ?= tufin/oasdiff@sha256:ce7d3c64a7b884d4716da7468647892385165599dc69041ea6ddc7b4f10199db
+API_BASE ?= origin/main
 # checkov and its dependency tree stay out of uv.lock; uvx runs it in an isolated, pinned environment.
 CHECKOV_VERSION ?= 3.3.28
 TFLINT_CONFIG := $(CURDIR)/infra/.tflint.hcl
@@ -16,7 +18,7 @@ TFLINT_CONFIG := $(CURDIR)/infra/.tflint.hcl
 TF_DIRS = $(shell find infra -name '*.tf' -not -path '*/.terraform/*' -printf '%h\n' 2>/dev/null | sort -u)
 TF_TEST_DIRS = $(shell find infra -name '*.tftest.hcl' -not -path '*/.terraform/*' -printf '%h\n' 2>/dev/null | sed 's|/tests$$||' | sort -u)
 
-.PHONY: help sync format lint secrets test coverage expand-contract tf tf-boundaries tf-plan build up down openapi audit ci clean
+.PHONY: help sync format lint api-diff secrets test coverage expand-contract tf tf-boundaries tf-plan build up down openapi audit ci clean
 
 help: ## list the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -28,13 +30,24 @@ format: ## format and apply safe lint fixes
 	$(RUN) ruff format .
 	$(RUN) ruff check --fix .
 
-lint: secrets ## stage 1, static: ruff, format check, mypy, import-linter, lock check, openapi diff, gitleaks
+lint: secrets ## stage 1, static: ruff, format check, mypy, import-linter, lock check, openapi diff, oasdiff, gitleaks
 	$(RUN) ruff check .
 	$(RUN) ruff format --check .
 	$(RUN) mypy
 	$(RUN) lint-imports
 	$(UV) lock --check
 	$(RUN) python -m scripts.export_openapi --check
+	$(MAKE) api-diff
+
+api-diff: ## T-API-02: oasdiff breaking changes of openapi.json against API_BASE (default origin/main); needs Docker
+	@mkdir -p dist/oasdiff
+	@base=$$(git merge-base $(API_BASE) HEAD); \
+	if git cat-file -e "$$base:openapi.json" 2>/dev/null; then \
+	  git show "$$base:openapi.json" > dist/oasdiff/base.json; \
+	  cp openapi.json dist/oasdiff/head.json; \
+	  docker run --rm -v "$(CURDIR)/dist/oasdiff:/specs:ro" $(OASDIFF_IMAGE) \
+	    breaking /specs/base.json /specs/head.json --fail-on ERR; \
+	else echo "api-diff: the base has no openapi.json"; fi
 
 secrets: ## gitleaks over the committed git history (needs Docker; pre-commit covers staged files)
 	docker run --rm -v "$(CURDIR):/repo" $(GITLEAKS_IMAGE) git /repo --no-banner --redact

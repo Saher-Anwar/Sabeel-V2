@@ -295,3 +295,19 @@ def test_t_api_06_the_etag_moves_when_only_the_permission_list_changes(harness: 
         f"/v1/admin/roles/{role_id}", json={"description": "x"}, headers={"If-Match": first}
     )
     assert again.status_code == 412
+
+
+def test_a_repeated_program_type_is_stored_once(harness: Harness) -> None:
+    """Found by T-API-01: duplicates hit the primary key of role_program_scope (500)."""
+    admin = harness.user("Admin")
+    response = admin.http.post(
+        "/v1/admin/roles",
+        json={
+            "name": "Girls",
+            "permissions": ["school.read"],
+            "program_types": ["hafiz_girls"] * 2,
+        },
+        headers=idem(),
+    )
+    assert response.status_code == 201
+    assert response.json()["program_types"] == ["hafiz_girls"]
