@@ -141,6 +141,8 @@ deployed in dev behind an HTTP API with a JWT authorizer.
 | M3.5 | `services/_idempotent.py` (single-transaction commands; `in_flight` variant left for M9), T-API-04 (non-Stripe cases), T-CON-02; ETag/`If-Match` T-API-06, T-CON-11; cursor codec T-API-05 (incl. Hypothesis) |
 | M3.6 | `openapi.json` export + diff, `oasdiff` gate (T-API-02); Schemathesis in-process (T-API-01); log canary test T-NFR-07 |
 | M3.7 | `auth_triggers` PreSignUp (`phone_number` attribute only, one `ListUsers` with `Limit 1`, T-FR-22); Terraform `modules/identity`, `modules/lambda_function`, `modules/http_api` (JWT authorizer, throttles, access logs) + unit tests; deploy `api` to dev |
+| M3.8 | `scripts/seed_local.py --dsn` with synthetic data from the factories for the M2 – M3 tables (CR-6 §2.4); later milestones add their tables' seed data |
+| M3.9 *(opus)* | `migrate` function deployed to dev with the RDS role setup of CR-6 §2.1: master secret read, `cluster_sql` (`rds_iam`, SET on `app_owner`), `database_sql`, then `alembic upgrade head` as `app_migrator`; `GetSecretValue` on that one secret; check whether the managed secret takes a resource policy |
 
 **FR/NFR.** FR-1, FR-11, FR-12, FR-14; NFR-20, NFR-21 (redaction), NFR-23 (client idempotency), NFR-29 (no account in API).
 **Test IDs.** T-FR-01, T-FR-20, T-FR-22, T-API-01, T-API-02, T-API-03, T-API-04 (non-Stripe), T-API-05, T-API-06,
@@ -167,6 +169,7 @@ registry with `job_run` claims, and the notification row writer, all retry-safe 
 | M4.5 | `jobs` entrypoint, job registry, `job_run (job, run_date)` claim, `JobCompleted`; `outbox-sweeper` (pending outbox, received events, queued notifications > 2 min); T-FR-25, T-CON-08, T-NFR-01, T-REC-04 |
 | M4.6 | Notification row writer used by business transactions (dedupe key, locale field, `NOTIFICATIONS_MODE` off/log) with `FakeMailer`; full sending comes in M13 |
 | M4.7 | Terraform `modules/queue` (queue + DLQ + redrive `maxReceiveCount` 5, visibility 6× timeout, TLS policy, DLQ alarm) and `modules/scheduler` (group, schedules in `America/Halifax`, role, `scheduler-dlq`) + unit tests; nightly apply tests T-TF-05 (dev account, `ci-dev` role, CR-3 §2.5); T-ARC-02 (`Op` ↔ handler ↔ key builders) |
+| M4.8 | `operation` view (migration) with the status map of CR-6 §2.5; `GET /v1/operations/{id}` builds `resource_url` from an aggregate-type map, with a unit test that every type has an entry |
 
 **FR/NFR.** FR-8 (jobs, placement plumbing); NFR-8 (send failure recovery), NFR-12, NFR-23.
 **Test IDs.** T-OBX-01, T-OBX-02, T-OBX-03, T-OBX-05, T-OBX-07, T-SM-06, T-CON-07, T-CON-08, T-FR-25, T-NFR-01, T-REC-04, T-ARC-02, T-TF-05.
@@ -360,7 +363,7 @@ design documents; they go through review like any change to `docs/proposed/`.
 |---|---|
 | M12.1 | Security doc: privacy procedure and retention, break-glass role, checkov skip review, CMK and secret policies, Stripe org-key access policies and compromise runbook, Dashboard roles/2FA, RBAC review, DMARC, PII/PAN canary corpus, 404-vs-403 rule, Turnstile privacy notice, consent wording (full list: 10-review-log §3) |
 | M12.2 | Migration doc: ADR-12 runbook with the ADR-06 (e) steps, verified backup, point of no return, ETL per 05 §9 with gates, ignore-list seeding, WordPress membership link, legacy key roll, DNS records, Amplify switch (full list: 10-review-log §3) |
-| M12.3 | Ops runbooks: NAT AZ switch, DLQ redrive (incl. `ops-alerts`), alias rollback, PITR restore, quarterly restore drill; per-alarm runbook lines (04 §2.4) |
+| M12.3 | Ops runbooks: NAT AZ switch, DLQ redrive (incl. `ops-alerts`), alias rollback, PITR restore by the break-glass role and adoption by Terraform, with the `break_glass_role_arn` key-policy variable (CR-6 §2.3), quarterly restore drill; per-alarm runbook lines (04 §2.4) |
 
 **FR/NFR.** NFR-18, NFR-21, NFR-22, NFR-26 (supporting).
 **Test IDs.** None of its own; the docs name T-MIG-05, T-NFR-08 and T-AUZ/T-TEN as evidence.
@@ -439,6 +442,7 @@ Staging and prod changes go only through CI with human approval.
 
 | # | Task |
 |---|---|
+| M16.7 *(opus, first)* | RDS statements in the CI boundaries (CR-6 §2.2), T-TF-07 re-run; the admin applies the bootstrap before the first CI apply of `module "database"` |
 | M16.1 *(opus)* | `main.yml`: upload zip → staging apply (`ci-apply-staging`) → `migrate` → alias move → smoke + Sys-L → copy zip → prod plan artifact → GitHub `production` approval → apply saved plan → `migrate` → alias → smoke |
 | M16.2 | Root plan tests per env tfvars: reserved concurrency ≤ 56, SnapStart only in prod, NAT type, `nat_az = b` replaces only NAT/route/EIP association, throttles, secret policies (T-TF-03) |
 | M16.3 | `nightly.yml`: drift `plan -detailed-exitcode` opens an issue (T-TF-06), apply tests, Hypothesis 1,000, Schemathesis deep against staging, mutmut, thin-event fixture drift check, `pip-audit`, janitor, concurrency tests ×3 |
