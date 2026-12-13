@@ -3,13 +3,14 @@
 **Date:** 2026-12-13. **Status:** accepted by the owner (P7-1, P7-2).
 **Why:** M3 builds the JIT user and RBAC (02 C-16, §2; 01 A-4). Two things the binding docs need are not specified:
 where the API gets the user's email at first sign-in, and how the default roles and the first Admin reach a
-deployed database.
+deployed database. And 06 contradicts itself on `async def` (P7-3).
 
 ## 1. Owner answers
 
 | ID | Gap | Question | Answer |
 |---|---|---|---|
 | P7-1 | Email at JIT | `app_user.email` is NOT NULL (`ck_app_user_email_required`) and 05 §2 links migrated users by email at first sign-in, but a Cognito access token carries no email, C-16 uses only `sub`, and `api` may call no Cognito admin API. Where does the email come from? | **A Pre Token Generation trigger** adds `email` to the access token, only when the address is verified |
+| P7-3 | `async def` | 06 §2.7 requires `RequestContext` and `BodyLimit` as pure ASGI middlewares, whose `__call__` (and wrapped `send`/`receive`) must be `async def`, but B-2 and T-ARC-03 allow only `raw_body` | **A second documented exception:** the module `app/api/middleware.py` |
 | P7-2 | Default roles, first Admin | 02 §2 calls the default roles seed data (`role.is_system`) but nothing puts them in a deployed database, and only `rbac.manage` can assign a role, so no one can become the first Admin | **A data migration** seeds the 5 default roles; **`migrate`** assigns Admin to one named user while nobody holds `rbac.manage` |
 
 ## 2. Design
@@ -34,8 +35,15 @@ deployed database.
 | First Admin | The `migrate` function accepts an optional event field `bootstrap_admin_email`. After the upgrade, in its own transaction, it assigns the **Admin** role to the `app_user` with that email **only if no user holds a role with `rbac.manage`**. Result field `bootstrap_admin`: `assigned`, `admin_exists` or `user_not_found` (the user signs in once first, so JIT has created the row). The email is never logged. CI runs it once per environment from a manual workflow (M16); in a dev stack the developer invokes it |
 | Audit | The assignment is a `role.assigned` audit event with `actor_type = system` once audit events exist (M14.4) |
 
+### 2.3 `async def` in the middlewares (P7-3)
+
+B-2 keeps its intent: routes, dependencies, services, repositories and adapters are sync, so a call path is all
+sync. The two ASGI middlewares of §2.7 are the second exception, as a whole module (`app/api/middleware.py`):
+they do no I/O of their own and call no service; they only wrap `receive` and `send`. T-ARC-03 allow-lists that
+module and the `raw_body` dependency, nothing else.
+
 ## 3. Edits
 
 00 ADR-08 decision; 01 A-4, §5.1, §7 Cognito row; 02 C-16, §2; 05 DBML `role.is_system` note; 06 §1 tree
-(`auth_triggers.py`), §3 Cognito triggers and Migrations rows; 07 T-FR-01. The binding text points here where it
+(`auth_triggers.py`), §3 Cognito triggers and Migrations rows, B-2; 07 T-FR-01, T-ARC-03. The binding text points here where it
 says otherwise.
