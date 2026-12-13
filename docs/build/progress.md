@@ -97,9 +97,9 @@ fixtures drop what they create. Each has a regression test.
   subnets route only inside the VPC and their NACL admits only the dev /20 (checked in AWS).
 
 **Deferred**
-* The views `operation` and `product_donation_stats` (G-22): M4 and M9.
+* The views `operation` and `product_donation_stats` (G-22): M4.8 and M9.
 * The worker halves of T-TEN-04 and T-TEN-08 (it uses the stored account ref, never rewrites it): M7.
-* The seed step of T-MIG-05 (G-23); the first real run needs a previous release, so CI wiring is M16 (07 pre-release).
+* The seed step of T-MIG-05 (G-23): `seed_local.py` is M3.8 (CR-6); the first real run needs a previous release, so CI wiring is M16 (07 pre-release).
 * Registering `after_restore` with `snapshot_restore_py` and clearing the Container's caches: M3; proof on staging M16.4.
 * A branch-only coverage gate (M0 note): not added; branch misses are visible in the report.
 
@@ -114,7 +114,7 @@ apply stopped after 4 of 6 resources, and the rest went in with an ASCII descrip
 = 1` is the PostgreSQL 18 default and RDS reports it as `pending-reboot`, so it is declared that way to avoid a
 perpetual change.
 
-**Open:** G-20 (roles on RDS), G-21 (CI boundaries and RDS), G-24 (who can restore with the CMK).
+**Gaps:** G-20 – G-24 are resolved in design by CR-6 (`docs/cr-6-m2-gaps`, P6-1 – P6-6); their tasks are M3.8, M3.9, M4.8, M12.3 and M16.7.
 
 ## M1 notes (2026-12-05)
 
