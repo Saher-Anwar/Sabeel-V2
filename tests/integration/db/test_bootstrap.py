@@ -16,7 +16,7 @@ from scripts import db_setup
 from sqlalchemy import Connection, text
 
 from tests.conftest import ROLE_PASSWORD, PostgresServer
-from tests.integration.db.conftest import EngineAs
+from tests.integration.conftest import EngineAs
 
 SetEnv = Callable[..., None]
 
@@ -73,8 +73,8 @@ def test_the_migrate_lambda_upgrades_to_head_and_returns_the_revision(
     environ: SetEnv, postgres_server: PostgresServer, empty_database: str
 ) -> None:
     _settings(environ, postgres_server, empty_database, "app_migrator")
-    assert handler({}, None) == {"revision": "0001"}
-    assert handler({}, None) == {"revision": "0001"}  # a second run changes nothing
+    assert handler({}, None) == {"revision": "0002"}
+    assert handler({}, None) == {"revision": "0002"}  # a second run changes nothing
 
 
 @pytest.mark.usefixtures("clear_settings")
@@ -98,7 +98,7 @@ def test_db_setup_prepares_and_migrates_a_new_database(
         assert db_setup.main(args) == 0  # idempotent
         with psycopg.connect(postgres_server.dsn(name)) as conn:
             version = conn.execute("SELECT version_num FROM app.alembic_version").fetchone()
-        assert version == ("0001",)
+        assert version == ("0002",)
     finally:
         with psycopg.connect(admin, autocommit=True) as conn:
             conn.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')

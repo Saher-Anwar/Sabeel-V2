@@ -1,14 +1,21 @@
 """Composition root: settings -> adapters -> repositories -> services -> Container (06 §1, B-9).
 
-M2 wires the database: the engine for the entrypoint's role, with IAM tokens in deployed
-environments and a password only in ``local`` and ``ci`` (06 §2.5). The Container arrives with the
-services (M3).
+The engine of the entrypoint's role uses IAM tokens in deployed environments and a password only
+in ``local`` and ``ci`` (06 §2.5). ``build_services`` builds the Container the API shares.
 """
 
 from sqlalchemy import Engine
 
 from app.adapters.aws.rds_auth import RdsIamToken
+from app.adapters.clock import SystemClock
 from app.db.engine import RDS_CA_BUNDLE, DbTarget, PasswordProvider, build_engine
+from app.db.session import session_factory
+from app.db.uow import UnitOfWork
+from app.domain.ports import Clock
+from app.services.container import Services
+from app.services.health import HealthService
+from app.services.identity import IdentityService
+from app.services.rbac import RbacService
 from app.settings import DbAuth, Settings
 
 
@@ -52,10 +59,26 @@ def database_engine(settings: Settings) -> Engine:
     return build_engine(target, password)
 
 
+def services_for(engine: Engine, clock: Clock | None = None) -> Services:
+    """The Container over one engine (tests pass a Testcontainers engine and a frozen clock)."""
+    uow = UnitOfWork(session_factory(engine))
+    clock = clock or SystemClock()
+    return Services(
+        clock=clock,
+        health=HealthService(uow),
+        identity=IdentityService(uow),
+        rbac=RbacService(uow, clock),
+    )
+
+
+def build_services(settings: Settings) -> Services:
+    """No connection is opened here: the pool connects on the first transaction."""
+    return services_for(database_engine(settings))
+
+
 def after_restore(engine: Engine) -> None:
     """SnapStart after-restore hook (06 B-R2): close the connections the snapshot may still hold.
 
-    The next checkout opens a new connection with a new IAM token. M3 registers the hook with
-    ``snapshot_restore_py`` and clears the Container's caches there too.
+    The next checkout opens a new connection with a new IAM token.
     """
     engine.dispose()

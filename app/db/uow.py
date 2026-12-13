@@ -8,6 +8,8 @@
 * While one is open, the domain flag is set, so a Stripe write raises ``WriteInTransaction``.
 * A second transaction in the same context raises at once: with a pool of 1 it would otherwise wait
   ``pool_timeout`` for its own connection (B-R3).
+* A server that cannot be reached when the transaction opens raises ``DatabaseUnavailable`` (503,
+  06 §2.6). A pool timeout stays a ``TimeoutError``: it means two checkouts in one request, a bug.
 """
 
 from collections.abc import Callable, Iterator
@@ -15,9 +17,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 from sqlalchemy import event, text
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.domain.errors import DatabaseUnavailable
 from app.domain.transaction import mark_transaction_open, transaction_open
 
 RETRIED_SQLSTATES = frozenset({"40001", "40P01"})
@@ -48,6 +51,14 @@ class Transaction:
     session: Session
 
 
+def _check_out(session: Session) -> None:
+    """Open the connection now, so a full pool or a dead server fails here, not mid-service."""
+    try:
+        session.connection()
+    except OperationalError as error:
+        raise DatabaseUnavailable from error
+
+
 def sqlstate(error: BaseException) -> str | None:
     """The PostgreSQL SQLSTATE of a wrapped driver error, if any."""
     if isinstance(error, DBAPIError):
@@ -67,7 +78,7 @@ class UnitOfWork:
         if transaction_open():
             raise NestedTransactionError
         with mark_transaction_open(), self._sessions() as session, session.begin():
-            session.connection()  # check out now, so a full pool fails here, not mid-service
+            _check_out(session)
             yield Transaction(session)
 
     @contextmanager
@@ -77,6 +88,7 @@ class UnitOfWork:
         with mark_transaction_open(), self._sessions() as session:
             event.listen(session, "before_commit", _refuse_commit)
             try:
+                _check_out(session)
                 session.execute(text("SET TRANSACTION READ ONLY"))
                 yield Transaction(session)
             finally:

@@ -96,8 +96,9 @@ def test_api_handler_refuses_to_start_with_a_bad_environment(environ: SetEnv) ->
         get_settings.cache_clear()
 
 
-def test_auth_triggers_fail_closed_until_implemented() -> None:
+def test_auth_triggers_fail_closed_on_an_unhandled_trigger() -> None:
+    """UserMigration runs only during the cutover (M15); until then it blocks."""
     from app.entrypoints.auth_triggers import handler
 
     with pytest.raises(NotImplementedError):
-        handler({"triggerSource": "PreSignUp_SignUp"}, None)
+        handler({"triggerSource": "UserMigration_Authentication"}, None)

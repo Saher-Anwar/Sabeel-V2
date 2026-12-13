@@ -1,0 +1,56 @@
+{
+  "version": "2.0",
+  "routeKey": "ANY /v1/{proxy+}",
+  "rawPath": "/v1/me",
+  "rawQueryString": "",
+  "cookies": [],
+  "headers": {
+    "accept": "application/json",
+    "authorization": "Bearer eyJraWQiOiJ0ZXN0In0.eyJzdWIiOiJ0ZXN0In0.c2ln",
+    "content-length": "0",
+    "host": "abc123.execute-api.ca-central-1.amazonaws.com",
+    "user-agent": "pytest",
+    "x-amzn-trace-id": "Root=1-675c0000-000000000000000000000000",
+    "x-forwarded-for": "203.0.113.9",
+    "x-forwarded-port": "443",
+    "x-forwarded-proto": "https"
+  },
+  "requestContext": {
+    "accountId": "123456789012",
+    "apiId": "abc123",
+    "authorizer": {
+      "jwt": {
+        "claims": {
+          "auth_time": "1796472000",
+          "client_id": "testclient",
+          "email": "REPLACED",
+          "exp": "1796475600",
+          "iat": "1796472000",
+          "iss": "https://cognito-idp.ca-central-1.amazonaws.com/ca-central-1_TEST",
+          "jti": "00000000-0000-4000-8000-000000000000",
+          "origin_jti": "00000000-0000-4000-8000-000000000001",
+          "scope": "openid email",
+          "sub": "REPLACED",
+          "token_use": "access",
+          "username": "REPLACED"
+        },
+        "scopes": null
+      }
+    },
+    "domainName": "abc123.execute-api.ca-central-1.amazonaws.com",
+    "domainPrefix": "abc123",
+    "http": {
+      "method": "GET",
+      "path": "/v1/me",
+      "protocol": "HTTP/1.1",
+      "sourceIp": "203.0.113.9",
+      "userAgent": "pytest"
+    },
+    "requestId": "Lk3aXgYZoAMEbcA=",
+    "routeKey": "ANY /v1/{proxy+}",
+    "stage": "$default",
+    "time": "13/Dec/2026:12:00:00 +0000",
+    "timeEpoch": 1796472000000
+  },
+  "isBase64Encoded": false
+}

@@ -3,9 +3,9 @@
 A logging filter cannot see keys added with ``append_keys`` or formatted tracebacks, so the
 redaction runs in the formatter, on the finished log dict, just before serialisation.
 
-Stub: the key rules and the secret and e-mail patterns below cover 04 §2.2's "never logged" row
-as far as a formatter can. The canary test that proves no PII reaches a log (T-NFR-07) arrives
-with M14.
+The key rules and the secret, e-mail and card-number patterns cover 04 §2.2's "never logged" row
+as far as a formatter can; T-NFR-07 proves it with canary PII. ``LOGGER`` is the process logger:
+its keys are cleared at the start of every invocation (06 §2.7).
 """
 
 import json
@@ -55,6 +55,25 @@ SENSITIVE_KEY_FRAGMENTS = (
 # logger.
 EMAIL_SHAPE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
+# 13 to 19 digits, optionally grouped by spaces or hyphens; masked only when the Luhn check passes,
+# so ids and timestamps that happen to be long numbers stay readable.
+CARD_SHAPE = re.compile(r"(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)")
+
+
+def luhn_valid(digits: str) -> bool:
+    total = 0
+    for index, char in enumerate(reversed(digits)):
+        value = int(char)
+        if index % 2:
+            value = value * 2 - 9 if value > 4 else value * 2
+        total += value
+    return total % 10 == 0
+
+
+def _mask_card(match: re.Match[str]) -> str:
+    digits = re.sub(r"[ -]", "", match.group())
+    return REDACTED if luhn_valid(digits) else match.group()
+
 
 def is_sensitive_key(key: object) -> bool:
     """True when the value under ``key`` must never be logged."""
@@ -71,7 +90,8 @@ def redact(value: Any) -> Any:
             key: REDACTED if is_sensitive_key(key) else redact(item) for key, item in value.items()
         }
     if isinstance(value, str):
-        return EMAIL_SHAPE.sub(REDACTED, SECRET_SHAPE.sub(REDACTED, value))
+        masked = EMAIL_SHAPE.sub(REDACTED, SECRET_SHAPE.sub(REDACTED, value))
+        return CARD_SHAPE.sub(_mask_card, masked)
     if isinstance(value, Sequence) and not isinstance(value, bytes | bytearray):
         return [redact(item) for item in value]
     return value
@@ -91,3 +111,7 @@ class RedactingFormatter(LambdaPowertoolsFormatter):
 def get_logger(service: str = "sabeel") -> Logger:
     """A Powertools logger that uses :class:`RedactingFormatter`."""
     return Logger(service=service, logger_formatter=RedactingFormatter())
+
+
+LOGGER = get_logger()
+"""The one logger of the process; ``RequestContext`` and the handlers add keys to it."""

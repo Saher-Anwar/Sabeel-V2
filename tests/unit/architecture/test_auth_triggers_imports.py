@@ -40,8 +40,11 @@ def _loaded_modules(statement: str) -> set[str]:
 
 @pytest.mark.tid("T-ARC-03")
 def test_t_arc_03_importing_auth_triggers_loads_nothing_else() -> None:
-    """At run time too: importing the handler must not pull in FastAPI, pydantic or the DB."""
-    baseline = _loaded_modules("pass")
+    """At run time too: importing the handler must not pull in FastAPI, pydantic or the DB.
+
+    What ``import boto3`` loads itself (urllib3, jmespath, ...) is part of the allowed baseline.
+    """
+    baseline = _loaded_modules("import boto3")
     loaded = _loaded_modules(f"import {MODULE}") - baseline
     third_party = {m.split(".")[0] for m in loaded} - ALLOWED_TOP_LEVEL - {"app"}
     assert third_party == set()

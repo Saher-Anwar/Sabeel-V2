@@ -17,7 +17,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from tests.conftest import Database
 from tests.factories import make_membership_application, make_user
-from tests.integration.db.conftest import EngineAs
+from tests.integration.conftest import EngineAs
 
 
 def _application(uow: UnitOfWork) -> uuid.UUID:

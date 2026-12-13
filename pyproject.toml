@@ -37,6 +37,7 @@ dev = [
 test = [
     "faker>=33",
     "httpx>=0.28",
+    "httpx2>=2.18",  # starlette.testclient (httpx with it is deprecated)
     "hypothesis>=6.120",
     "moto[cognitoidp,s3,secretsmanager,ses,sqs]>=5.0",
     "mutmut>=3.0",
@@ -84,7 +85,8 @@ ban-relative-imports = "all"
 # The one adapter allowed to import stripe (06 §5). Ruff cannot ignore single banned-api entries, so the
 # datetime.now ban is lifted here too; DTZ and the import-linter contracts still apply.
 "app/adapters/stripe/**" = ["TID251"]
-# TODO(M2): the Clock adapter is not in the 06 §1 tree. When it lands, add its path here for TID251 (datetime.now).
+# The Clock adapter is the one place that reads the wall clock (06 §2.1).
+"app/adapters/clock.py" = ["TID251"]
 "tests/**" = [
     "S101",    # assert is the point of a test
     "S105",    # fixture passwords for the throwaway test database
@@ -146,7 +148,12 @@ pythonpath = ["."]
 addopts = "--strict-markers --strict-config -ra"
 asyncio_mode = "strict"
 asyncio_default_fixture_loop_scope = "function"
-filterwarnings = ["error"]
+filterwarnings = [
+    "error",
+    # FastAPI hides this one with catch_warnings, which is not thread-safe: parallel first requests
+    # (T-CON-*) can see it. Lambda serves one request at a time.
+    "ignore::pydantic.warnings.UnsupportedFieldAttributeWarning",
+]
 markers = [
     "unit: one module, no network, no database, no Docker (07 §3). Applied by directory.",
     "property: Hypothesis properties, no I/O (07 §1). Applied by directory.",
