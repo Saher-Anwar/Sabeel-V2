@@ -1,14 +1,22 @@
 """T-FR-20 (RBAC), T-AUZ-04 (revocation on the next request), T-API-06 (ETag / If-Match)."""
 
+import time
 import uuid
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 
+import psycopg
 import pytest
 from app.db.models import Teacher
 from app.domain.enums import ProgramType
 from sqlalchemy import select
 
-from tests.integration.api.conftest import Caller, Harness, idem
+from tests.conftest import Database
+from tests.integration.api.conftest import Caller, Harness, claims_of, client, idem
+from tests.integration.api.test_idempotency import parallel
 
+ROLES = "/v1/admin/roles"
 DEFAULT_ROLES = {"Admin", "SchoolAdmin", "Accounting", "Committee", "Teacher"}
 
 
@@ -200,6 +208,7 @@ def test_a_system_role_cannot_be_deleted_and_an_assigned_role_waits(harness: Har
     assert admin.http.get(f"/v1/admin/roles/{custom}").status_code == 404
 
 
+@pytest.mark.tid("T-FR-08")
 def test_a_teacher_assignment_creates_the_teacher_and_a_revocation_deactivates_it(
     harness: Harness,
 ) -> None:
@@ -311,3 +320,63 @@ def test_a_repeated_program_type_is_stored_once(harness: Harness) -> None:
     )
     assert response.status_code == 201
     assert response.json()["program_types"] == ["hafiz_girls"]
+
+
+@pytest.mark.tid("T-FR-20")
+def test_t_fr_20_parallel_creates_of_one_name_give_one_201_and_409s(
+    make_harness: Callable[[], Harness],
+) -> None:
+    """The name check and the insert are one step per name (code review: the loser got 500)."""
+    seed = make_harness()
+    admin = seed.user("Admin")
+    assert admin.sub is not None
+    clients = [client(make_harness().app, claims_of(admin.sub, admin.email)) for _ in range(6)]
+    responses = parallel(
+        [
+            partial(c.post, ROLES, json={"name": "Helpers", "permissions": []}, headers=idem())
+            for c in clients
+        ]
+    )
+    assert sorted(r.status_code for r in responses) == [201, 409, 409, 409, 409, 409], [
+        r.text for r in responses
+    ]
+    assert {r.json()["code"] for r in responses if r.status_code == 409} == {"duplicate"}
+
+
+@pytest.mark.tid("T-FR-20")
+def test_t_fr_20_an_assignment_racing_a_role_delete_is_422(
+    harness: Harness, database: Database
+) -> None:
+    """The delete holds the role row; the assignment waits for it, then finds no role."""
+    admin = harness.user("Admin")
+    user = harness.user()
+    role_id = harness.role("Temporary", ["content.manage"])
+    with psycopg.connect(database.dsn) as deleter, ThreadPoolExecutor(1) as pool:
+        deleter.execute("SELECT 1 FROM app.role WHERE id = %s FOR UPDATE", (role_id,))
+        deleter.execute("DELETE FROM app.role WHERE id = %s", (role_id,))
+        pending = pool.submit(
+            admin.http.post,
+            "/v1/admin/role-assignments",
+            json={"user_id": str(user.user_id), "role_id": str(role_id)},
+            headers=idem(),
+        )
+        wait_for_lock_wait(database)
+        deleter.commit()
+        response = pending.result(timeout=30)
+    assert response.status_code == 422, response.text
+    assert response.json()["errors"][0]["code"] == "invalid_reference"
+
+
+def wait_for_lock_wait(database: Database) -> None:
+    """Until some session of this database waits for a row lock."""
+    deadline = time.monotonic() + 10
+    with psycopg.connect(database.dsn, autocommit=True) as watcher:
+        while time.monotonic() < deadline:
+            row = watcher.execute(
+                "SELECT count(*) FROM pg_stat_activity"
+                " WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            ).fetchone()
+            if row and row[0]:
+                return
+            time.sleep(0.02)
+    pytest.fail("no session waited for the role row")

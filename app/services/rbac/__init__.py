@@ -215,7 +215,7 @@ class RbacService:
         def command(tx: Transaction) -> tuple[int, Any]:
             if users.by_id(tx.session, user_id) is None:
                 raise ValidationFailed("/user_id", "invalid_reference", "No such user.")
-            role = rbac.get_role(tx.session, role_id)
+            role = rbac.get_role(tx.session, role_id, for_key_share=True)  # no delete_role race
             if role is None:
                 raise ValidationFailed("/role_id", "invalid_reference", "No such role.")
             row = rbac.add_assignment(tx.session, user_id, role_id, granted_by=actor)

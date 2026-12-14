@@ -14,8 +14,8 @@ resource "aws_apigatewayv2_api" "main" {
     content {
       allow_origins  = var.cors_allow_origins
       allow_methods  = ["GET", "POST", "PUT", "PATCH", "DELETE"]
-      allow_headers  = ["authorization", "content-type", "idempotency-key", "if-match"]
-      expose_headers = ["etag", "location", "retry-after"]
+      allow_headers  = ["authorization", "content-type", "idempotency-key", "if-match", "x-request-id"]
+      expose_headers = ["etag", "location", "retry-after", "x-request-id", "idempotent-replayed"]
       max_age        = 600
     }
   }

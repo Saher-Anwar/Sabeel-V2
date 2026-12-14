@@ -1,5 +1,6 @@
 """T-API-03: the problem body of every error class; validation errors never echo input (02 C-7)."""
 
+import json
 import uuid
 from typing import Any
 
@@ -78,6 +79,21 @@ def test_t_api_03_413_body_too_large(harness: Harness) -> None:
 
 
 @pytest.mark.tid("T-API-03")
+def test_t_api_03_413_for_a_streamed_body_without_content_length(harness: Harness) -> None:
+    """A chunked body is counted as it arrives (code review: it gave 400 malformed_request)."""
+    admin = harness.user("Admin")
+    big = json.dumps({"name": "x", "permissions": [], "description": CANARY * 3000}).encode()
+    chunks = iter([big[i : i + 4096] for i in range(0, len(big), 4096)])
+    response = admin.http.post(
+        "/v1/admin/roles",
+        content=chunks,
+        headers={**idem(), "content-type": "application/json"},
+    )
+    assert "content-length" not in {k.lower() for k in response.request.headers}
+    assert_problem(response, 413, "payload_too_large")
+
+
+@pytest.mark.tid("T-API-03")
 def test_t_api_03_422_validation_lists_pointers_and_never_echoes_input(harness: Harness) -> None:
     admin = harness.user("Admin")
     response = admin.http.post(
@@ -87,9 +103,9 @@ def test_t_api_03_422_validation_lists_pointers_and_never_echoes_input(harness: 
     )
     body = assert_problem(response, 422, "validation_failed")
     assert {e["pointer"] for e in body["errors"]} == {
-        "/body/name",
-        "/body/permissions/0",
-        "/body/colour",
+        "/name",
+        "/permissions/0",
+        "/colour",
     }
     assert all(set(e) == {"pointer", "code", "detail"} for e in body["errors"])
 

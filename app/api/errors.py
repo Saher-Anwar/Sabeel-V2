@@ -156,6 +156,13 @@ def _header_problem(items: Sequence[Mapping[str, Any]]) -> JSONResponse | None:
     return None
 
 
+def _pointer(loc: Sequence[Any]) -> str:
+    """RFC 6901 pointer: body fields relative to the body, like the domain errors; other
+    locations keep their prefix (``/query/limit``, ``/path/user_id``)."""
+    parts = list(loc[1:] if loc[:1] == ("body",) else loc)
+    return "/" + "/".join(str(part).replace("~", "~0").replace("/", "~1") for part in parts)
+
+
 def validation_problem(error: RequestValidationError) -> JSONResponse:
     items = list(error.errors())
     if any(item.get("type") == "json_invalid" for item in items):
@@ -165,7 +172,7 @@ def validation_problem(error: RequestValidationError) -> JSONResponse:
         return header
     pointers = [
         {
-            "pointer": "/" + "/".join(str(part) for part in item.get("loc", ())),
+            "pointer": _pointer(item.get("loc", ())),
             "code": str(item.get("type", "invalid")),
             "detail": _FIELD_DETAIL.get(str(item.get("type")), "The value is not valid."),
         }
@@ -175,9 +182,12 @@ def validation_problem(error: RequestValidationError) -> JSONResponse:
 
 
 def http_problem(error: StarletteHTTPException) -> JSONResponse:
-    code = {404: "not_found", 405: "method_not_allowed", 415: "unsupported_media_type"}.get(
-        error.status_code, "malformed_request"
-    )
+    code = {
+        404: "not_found",
+        405: "method_not_allowed",
+        413: "payload_too_large",
+        415: "unsupported_media_type",
+    }.get(error.status_code, "malformed_request")
     return problem(code, headers=error.headers)
 
 

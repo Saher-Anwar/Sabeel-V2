@@ -83,6 +83,7 @@ def clear_settings() -> Iterator[None]:
     get_settings.cache_clear()
 
 
+@pytest.mark.tid("T-MIG-01")
 def test_migrate_creates_roles_and_schema_as_the_master_then_upgrades(
     rds_like_server: tuple[str, int], master_secret: str, environ: SetEnv
 ) -> None:
@@ -127,6 +128,7 @@ def _admins(database: Database) -> list[uuid.UUID]:
 
 
 def test_the_first_admin_is_assigned_once(database: Database, environ: SetEnv) -> None:
+    """CR-7 §2.2 (07 has no ID for it): only while nobody holds rbac.manage."""
     first = _add_user(database, "founder@example.test")
     second = _add_user(database, "later@example.test")
     configure(environ, database.server.host, database.server.port, database.name)

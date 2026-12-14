@@ -50,14 +50,24 @@ def role_details(
     return permissions, types
 
 
-def get_role(session: Session, role_id: uuid.UUID, *, for_update: bool = False) -> Role | None:
+def get_role(
+    session: Session, role_id: uuid.UUID, *, for_update: bool = False, for_key_share: bool = False
+) -> Role | None:
+    """``for_key_share`` keeps the role from being deleted until commit (an assignment's FK)."""
     statement = select(Role).where(Role.id == role_id)
     if for_update:
         statement = statement.with_for_update()
+    elif for_key_share:
+        statement = statement.with_for_update(read=True, key_share=True)
     return session.scalars(statement).one_or_none()
 
 
 def role_name_taken(session: Session, name: str, other_than: uuid.UUID | None = None) -> bool:
+    """Whether another role has ``name`` (case-insensitive). Locks the name until commit, so two
+    transactions that claim the same name run one after the other and the second sees the first."""
+    session.execute(
+        select(func.pg_advisory_xact_lock(func.hashtextextended("role-name:" + name.lower(), 0)))
+    )
     condition = func.lower(Role.name) == name.lower()
     if other_than is not None:
         condition = condition & (Role.id != other_than)

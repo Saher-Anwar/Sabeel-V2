@@ -90,6 +90,7 @@ def test_t_api_07_the_stripe_route_class_is_exactly_the_11_routes_of_api_r2() ->
     assert route_class("GET", None) == "standard"
 
 
+@pytest.mark.tid("T-API-07")
 def test_every_route_matches_the_auth_column_of_02() -> None:
     """The code's guard equals the documented one (02 §3 is the oracle)."""
     app = create_app(SETTINGS, build_services=lambda: pytest.fail("unused"))

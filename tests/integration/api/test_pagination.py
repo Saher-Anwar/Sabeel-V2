@@ -2,6 +2,7 @@
 
 import base64
 import json
+from collections.abc import Mapping
 
 import pytest
 from app.api.pagination import query_hash
@@ -84,6 +85,39 @@ def test_t_api_05_a_forged_cursor_never_reaches_other_rows(harness: Harness) -> 
     )
     assert response.status_code == 200
     assert response.json()["items"] == []
+
+
+def forge(keys: list[object], filters: Mapping[str, object]) -> str:
+    payload = {"v": 1, "keys": keys, "q": query_hash(filters)}
+    return base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
+
+
+@pytest.mark.tid("T-API-05")
+@pytest.mark.parametrize(
+    "keys",
+    [
+        ["2026-01-01T00:00:00+00:00", 5],
+        [5, "ffffffff-ffff-ffff-ffff-ffffffffffff"],
+        ["2026-01-01T00:00:00+00:00", ["x"]],
+    ],
+)
+def test_t_api_05_a_cursor_with_keys_of_the_wrong_type_is_400(
+    harness: Harness, keys: list[object]
+) -> None:
+    """The right ``q`` and wrongly typed keys: 400, not 500 (code review)."""
+    admin = harness.user("Admin")
+    filters = {"q": None, "role_id": None}
+    response = admin.http.get(USERS, params={"cursor": forge(keys, filters)})
+    assert response.status_code == 400, response.text
+    assert response.json()["code"] == "invalid_cursor"
+
+
+@pytest.mark.tid("T-API-05")
+def test_t_api_05_an_over_long_cursor_is_400(harness: Harness) -> None:
+    admin = harness.user("Admin")
+    response = admin.http.get(USERS, params={"cursor": "A" * 600})
+    assert response.status_code == 400
+    assert response.json()["code"] == "invalid_cursor"
 
 
 @pytest.mark.tid("T-API-05")

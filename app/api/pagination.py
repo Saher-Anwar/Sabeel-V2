@@ -27,9 +27,8 @@ MAX_LIMIT = 100
 LimitQuery = Annotated[
     int, Query(ge=1, le=MAX_LIMIT, description="Page size, at most 100 (02 C-11).")
 ]
-CursorQuery = Annotated[
-    str | None, Query(max_length=512, description="`next_cursor` of the previous page.")
-]
+CursorQuery = Annotated[str | None, Query(description="`next_cursor` of the previous page.")]
+MAX_CURSOR_LENGTH = 512
 
 
 def query_hash(filters: Mapping[str, Any], sort: str = "-created_at") -> str:
@@ -49,12 +48,16 @@ def decode_cursor(cursor: str | None, q: str) -> PageKeys | None:
     """The keys of ``cursor``; 400 ``invalid_cursor`` for anything this API did not issue."""
     if cursor is None:
         return None
+    if len(cursor) > MAX_CURSOR_LENGTH:
+        raise ApiProblem("invalid_cursor")
     try:
         raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
         payload = json.loads(raw)
         if payload["v"] != CURSOR_VERSION or payload["q"] != q:
             raise ValueError("other version or filters")
         created_text, id_text = payload["keys"]
+        if not isinstance(created_text, str) or not isinstance(id_text, str):
+            raise TypeError("keys are strings")
         created = datetime.fromisoformat(created_text)
         if created.tzinfo is None:
             raise ValueError("naive time")

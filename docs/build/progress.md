@@ -12,7 +12,7 @@ Status values: `not started` · `in progress` · `blocked` · `done`.
 | M0 Scaffold, tooling & CI | done, except two checks that need a push or an arm64 host (see M0 notes) | `milestone/M0-scaffold` | 2026-12-05: M0.1 – M0.6 built and green locally and in a fresh clone; M0.7 is a human checklist. Not merged, not pushed. Details in *M0 notes* below |
 | M1 Terraform foundation | done | `milestone/M1-terraform-foundation` | 2026-12-05: M1.1 – M1.7 built and tested, code review done; dev bootstrap applied, the first dev stack applied, destroyed and re-applied (M1.7). Staging and prod use the dev account for now (CR-4); one VPC per account, built by the bootstrap (CR-5, closes G-17 and G-18). PR #3: CI green, including the first staging and prod plans (15 to add each). Open: G-19. Not merged. Details in *M1 notes* |
 | M2 Data layer & migrations | done | `milestone/M2-data-layer` | 2026-12-05: M2.1 – M2.7 built test-first; `make lint`, `make test` (07 §5 gates), `make tf` green; code review done and fixed. Dev RDS `sabeel-dev-saher-db` applied after the owner's approval and verified in AWS; plan shows no changes. New gaps G-20 – G-24. Not merged. Details in *M2 notes* |
-| M3 API skeleton, auth & RBAC | not started | `milestone/m3-api-auth-rbac` | |
+| M3 API skeleton, auth & RBAC | in progress (dev apply waits for the owner) | `milestone/m3-api-auth-rbac` | 2026-12-13: M3.1 – M3.9 built test-first; `make lint`, `make test` (07 §5 gates), `make tf` green; code review done and fixed. Design changes first: CR-7 (G-25, G-26). New gaps G-27 – G-30. The dev apply (functions, Cognito, HTTP API) and the in-AWS checks are not done yet: they need the arm64 zip. Not merged. Details in *M3 notes* |
 | M4 Async backbone | not started | `milestone/m4-async-backbone` | |
 | M5 School setup, catalogue & content | not started | `milestone/m5-school-setup` | |
 | M6 Enrolment, aid & family records | not started | `milestone/m6-enrolment` | |
@@ -28,6 +28,86 @@ Status values: `not started` · `in progress` · `blocked` · `done`.
 | M16 Delivery pipeline & environments | not started | `milestone/m16-delivery` | Staging/prod via CI only (CR-3 P3-2); prod approval via the `production` environment's required reviewers (repo public, P3-12); adds `preview.yml` for dev stacks |
 | M17 System, load & security tests | not started | `milestone/m17-system-tests` | |
 | M18 Data migration & cutover | not started | `milestone/m18-cutover` | |
+
+## M3 notes (2026-12-13)
+
+**Built**
+* M3.1: `create_app()` (`app/main.py`), the `RequestContext` (request id, Host for problem `type`, access log with the
+  route template) and `BodyLimit` ASGI middlewares (the second `async def` exception, CR-7 P7-3), the problem table
+  (`app/api/errors.py`, RFC 9457, never echoes input), `GET /v1/health`, unknown query parameters refused (422).
+* M3.2: `deps.py`: claims → `Principal` from the API Gateway scope, `require()` with `x-permission`, strong ETags;
+  `api_routes()` walks FastAPI 0.166's included routers; the Lambda handler (Mangum, problem+json as text, engines
+  disposed by the SnapStart `after_restore` hook).
+* M3.3: JIT `app_user` from `sub` and the verified `email` claim, linking a migrated row by email (CR-7 §2.1);
+  `/v1/me` read and patch; migration `0002` seeds the five default roles (CR-7 §2.2); the RBAC services (roles from
+  code-defined permissions, program-type scope, grant union, Teacher record on assign and revoke).
+* M3.4: the permission oracle parsed from 02 §2 and §3 (`tests/oracles/permissions.py`) and the generated matrix.
+* M3.5: `services/_idempotent.py` (key row in the business transaction, 2 s `lock_timeout` on its insert, replay of
+  the stored body), ETag / `If-Match`, the cursor codec.
+* M3.6: `openapi.json` export and check, `make api-diff` (oasdiff against the merge base, in `make lint`),
+  Schemathesis in-process, the log canary.
+* M3.7: `auth_triggers` (PreSignUp: `phone_number` attribute, one `ListUsers` with `Limit 1`; Pre Token Generation
+  `V2_0`: lower-cased `email` only when verified; any other trigger fails closed). Terraform `modules/lambda_function`,
+  `modules/http_api`, `modules/identity`, wired into `envs/dev` (`functions.tf`): an artifacts bucket and the zip as an
+  S3 object, `api`, `migrate` and `auth-triggers`, sg-api and sg-migrate as sg-db's clients, the pool and the API.
+* M3.8: `scripts/seed_local.py --dsn` (local and CI only, once per database): 6 users, 5 with a role, a teacher, three
+  active Stripe accounts.
+* M3.9: `migrate` reads the RDS master secret (`app/adapters/aws/rds_master.py`), runs `cluster_sql` and
+  `database_sql` as the master, the schema grants under `SET ROLE app_owner`, then `alembic upgrade head` as
+  `app_migrator`; with `bootstrap_admin_email` it assigns Admin while nobody holds `rbac.manage`.
+
+**Tests by ID** (436 pytest tests in all, whole app 98 %; `make tf`: 3 new modules, 18 runs; dev root +3 runs)
+* T-FR-01 (`test_me.py`, `test_auth_triggers.py`), T-FR-20 and T-AUZ-04 (`test_rbac.py`), T-FR-22 (moto Cognito),
+  T-FR-08 first half (Teacher record on assign and revoke).
+* T-AUZ-01 (8 callers × every route, from the oracle), T-AUZ-03 (the 403 half), T-TEN-01.
+* T-API-01 (Schemathesis), T-API-02 (14 operations), T-API-03, T-API-04 (non-Stripe cases), T-API-05 (integration and
+  Hypothesis), T-API-06, T-API-07, T-API-08 (real HTTP API v2 events); T-CON-02 (20 parallel apps), T-CON-11 (8).
+* T-NFR-07 (log canary), T-ARC-03 (`auth_triggers` imports `boto3` and stdlib only), T-MIG-01 with a non-superuser
+  CREATEROLE master as on RDS (`test_migrate_function.py`).
+* T-TF-01: `lambda_function` (7 runs), `http_api` (7), `identity` (4); T-TF-02: the dev root plans the functions,
+  refuses an UNOFFICIAL zip. A unit test keeps `infra/modules/http_api/public_routes.json` equal to `PUBLIC_ROUTES`
+  with the C-14 throttles.
+* Coverage: every 07 §5 gate passes.
+
+**Code review (2026-12-13), fixed:** a crafted cursor with non-string keys gave 500 (now 400 `invalid_cursor`); an
+over-long cursor gave 422 (now 400, 02 C-7a); a chunked body over the limit gave 400, because FastAPI turns any error
+raised while it reads the body into a 400 (`BodyTooLarge` is now an `HTTPException(413)`); two creates or renames to one
+role name could give 500 (a transaction advisory lock on the name, so the second sees the first: 409 `duplicate`); an
+assignment racing a role delete could give 500 (the role is read `FOR KEY SHARE`: 422 `invalid_reference`); body
+pointers were `/body/x` from schema errors and `/x` from domain errors (now both body-relative, RFC 6901); CORS lacked
+`x-request-id` and `idempotent-replayed`; four tests lacked a Test ID. Each has a regression test where it can have one.
+Not changed: `Location` of a new role assignment names a resource that has only DELETE (02 §3.2 has no GET for it).
+
+**Design notes (the design followed; recorded, no CR)**
+* Identity, functions and the HTTP API are in the dev root only; staging and prod roots get them with CI in M16. The
+  custom domain and ACM certificate of 01 §7 come then too (dev stacks use the execute-api URL, CR-3 §2.1).
+* The problem `type` host is the request's Host (02 C-7 names `<api-domain>`); `If-Match: *` and weak ETags give 412.
+* The Lambda ENI actions are on `Resource "*"`, as AWS requires; a deny keyed on `lambda:SourceFunctionArn` keeps the
+  function's own code from using them (01 §8.1 says "scoped to the VPC", which IAM cannot express for these actions).
+* The zip goes through S3 in dev as in staging and prod: at about 50 MB it is at the direct-upload limit. `lambda_zip`
+  is a required variable, so `make tf` never needs a build.
+* Two alias resources, as `ignore_changes` cannot take a variable: Terraform moves `live` in dev, CI in staging and prod.
+* Dev: `SABEEL_NOTIFICATIONS_MODE=log`, Cognito's default sender (50 emails a day), no CORS origins, Cognito's default
+  password policy, 3-day logs. The api role gets the Stripe and Turnstile secrets when it first reads them (M7, M9).
+* Access logs hold request id, time, route, status, sizes, latencies, errors and `sub`; no IP, headers or bodies.
+* The `scope` filter of the role-assignment list is not built (no scoped grants yet). The Teacher role is found by name
+  and `is_system` (see G-30).
+
+**Deferred**
+* T-AUZ-02, the out-of-scope half of T-AUZ-03 and the Committee spot check on `/v1/school/students`: M5 (no routes
+  with owned ids yet).
+* Audit rows for role actions: M14.4. `avatar_upload_id` on `/me`: M5.5. The UserMigration trigger fails closed until
+  M15.
+* Lambda, API Gateway and Cognito statements in the CI boundaries (their log groups are outside `log-group:sabeel-<env>-*`
+  too): M16.7, with the RDS ones (G-21).
+* Whether the RDS-managed master secret takes a resource policy: checked after the dev apply.
+
+**Not done yet:** the dev apply. This machine cannot run arm64 containers, so `scripts/build_zip.sh` needs QEMU
+(`binfmt`) first; then `terraform plan` in `infra/envs/dev`, the owner's approval, the apply, `migrate` with
+`bootstrap_admin_email`, `GET /v1/health` through the HTTP API, and the secret-policy check.
+
+**Gaps:** G-25 and G-26 resolved in design by CR-7; open G-27 (guest idempotency key, M9), G-28 (Teacher "own
+classrooms", M5), G-29 (managers' product list on a public route, M5), G-30 (renamed system roles, M5).
 
 ## M2 notes (2026-12-05)
 

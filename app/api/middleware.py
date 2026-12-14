@@ -14,6 +14,7 @@ import uuid
 from collections.abc import Mapping
 from typing import Any
 
+from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.errors import api_host_scope, problem
@@ -109,8 +110,12 @@ class RequestContext:
                 LOGGER.remove_keys(["correlation_id"])
 
 
-class BodyTooLarge(Exception):
-    pass
+class BodyTooLarge(HTTPException):
+    """An HTTPException, because FastAPI turns any other error raised while it reads the body
+    into a 400; this one reaches the 413 handler unchanged."""
+
+    def __init__(self) -> None:
+        super().__init__(status_code=413)
 
 
 class BodyLimit:
